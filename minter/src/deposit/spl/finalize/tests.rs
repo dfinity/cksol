@@ -632,6 +632,21 @@ async fn should_keep_an_observed_failure_reserved_across_missing_statuses_and_up
 }
 
 #[tokio::test]
+async fn should_ignore_a_status_reply_of_the_wrong_length() {
+    for statuses in [vec![Some(finalized_status())], vec![None; 3]] {
+        setup(2);
+        let before = read_state(Clone::clone);
+        let events = recorded().len();
+        // The sweeps are past the expiry window. A malformed reply proves nothing about them.
+        let runtime = observation_runtime(500, statuses);
+        finalize_transactions(runtime.clone()).await;
+        read_state(|state| assert_eq!(state, &before));
+        assert_eq!(recorded().len(), events);
+        assert_no_resubmission(&runtime);
+    }
+}
+
+#[tokio::test]
 async fn should_process_sol_and_spl_sweeps_from_one_status_check() {
     let sweeps = setup(1);
     let spl = &sweeps[0];

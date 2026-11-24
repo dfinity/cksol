@@ -113,6 +113,7 @@ pub(crate) struct DepositCursors {
     pub(crate) spl_mint: QueueCursor<cksol_types::DepositSplId>,
     pub(crate) spl_cksol_refund: QueueCursor<WithdrawSplId>,
     pub(crate) spl_reimbursement: QueueCursor<WithdrawSplId>,
+    pub(crate) sweep_status: QueueCursor<Signature>,
 }
 
 /// State of the minter.
