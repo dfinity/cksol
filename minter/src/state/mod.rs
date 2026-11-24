@@ -226,13 +226,16 @@ impl State {
         )
     }
 
-    pub(crate) fn pending_mints_round(
+    pub(crate) fn pending_mints_with_cursor(
         &mut self,
-        limit: usize,
-    ) -> Vec<(&DepositSolId, &PendingMint)> {
-        self.deposit_cursors
-            .mint
-            .round(self.deposits.pending_mints(), limit)
+    ) -> (
+        &BTreeMap<DepositSolId, PendingMint>,
+        &mut QueueCursor<DepositSolId>,
+    ) {
+        (
+            self.deposits.pending_mints(),
+            &mut self.deposit_cursors.mint,
+        )
     }
 
     pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
