@@ -248,14 +248,16 @@ pub(crate) fn failed_credit_attempt_count(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum MintQueue {
     Sol,
+    Spl,
 }
 
 impl MintQueue {
-    pub(crate) const ALL: [Self; 1] = [Self::Sol];
+    pub(crate) const ALL: [Self; 2] = [Self::Sol, Self::Spl];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Sol => "sol",
+            Self::Spl => "spl",
         }
     }
 

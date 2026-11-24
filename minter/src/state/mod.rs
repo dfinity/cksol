@@ -56,9 +56,9 @@ pub use deposits::{
 pub use nonce_pool::{DurableNoncePool, NoncePoolError, NonceRead};
 pub use spl::SupportedSplToken;
 pub use spl_deposits::{
-    PendingSplMint, QuarantinedSplDeposit, QueuedSplDeposit, SPL_SWEEP_TRANSACTION_FEE,
-    SettledSplSweep, SplDeposits, SplQuarantineCause, SplSweep, SplSweepRecoveryError, SplSweeps,
-    SubmittedSplSweep, SweptSplDeposit,
+    InFlightSplDeposit, MintedSplSweep, PendingSplMint, QuarantinedSplDeposit, QueuedSplDeposit,
+    SPL_SWEEP_TRANSACTION_FEE, SettledSplSweep, SplDeposits, SplQuarantineCause, SplSweep,
+    SplSweepRecoveryError, SplSweeps, SubmittedSplSweep, SweptSplDeposit,
 };
 pub use watchlist::{
     MAX_WATCHED_ADDRESSES, WATCH_WINDOW, WatchedAddress, Watchlist, WatchlistFull,
@@ -106,6 +106,7 @@ pub(crate) struct DepositCursors {
     pub(crate) spl_sweep: QueueCursor<cksol_types::DepositSplId>,
     pub(crate) spl_finalize: QueueCursor<Signature>,
     pub(crate) spl_failed: QueueCursor<Signature>,
+    pub(crate) spl_mint: QueueCursor<cksol_types::DepositSplId>,
 }
 
 /// State of the minter.
@@ -253,6 +254,18 @@ impl State {
 
     pub fn spl_deposits(&self) -> &SplDeposits {
         &self.spl_deposits
+    }
+
+    pub(crate) fn pending_spl_mints_with_cursor(
+        &mut self,
+    ) -> (
+        &BTreeMap<cksol_types::DepositSplId, PendingSplMint>,
+        &mut QueueCursor<cksol_types::DepositSplId>,
+    ) {
+        (
+            self.spl_deposits.pending_mints(),
+            &mut self.deposit_cursors.spl_mint,
+        )
     }
 
     pub(crate) fn finalized_spl_sweeps_with_cursor(
@@ -748,6 +761,18 @@ impl State {
 
     fn process_quarantined_spl_sweep(&mut self, signature: &Signature) {
         self.spl_deposits.quarantine_sweep(signature);
+    }
+
+    fn process_minted_swept_spl_deposit(
+        &mut self,
+        deposit_id: DepositSplId,
+        mint_block_index: &LedgerMintIndex,
+    ) {
+        self.spl_deposits.mint(deposit_id, *mint_block_index);
+    }
+
+    fn process_quarantined_pending_spl_mint(&mut self, deposit_id: DepositSplId) {
+        self.spl_deposits.quarantine_pending_mint(deposit_id);
     }
 
     pub fn withdrawal_status(&self, block_index: u64) -> WithdrawSolStatus {
@@ -1322,6 +1347,7 @@ pub enum TaskType {
     ScanWatchedAddresses,
     OperatingRefill,
     SweepSplDeposits,
+    MintSpl,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-//! Mint rounds of credited deposits: selection, the ledger call and the classification of its reply.
+//! Mint rounds shared by SOL and SPL deposits: selection, the ledger call and the classification of its reply.
 use crate::{
     constants::{LEDGER_DEDUPLICATION_WINDOW, MAX_PENDING_MINTS_PER_ROUND},
     ledger::client::{LedgerClient, to_ledger_mint_index},
@@ -20,6 +20,7 @@ impl MintQueue {
     fn unit(self) -> &'static str {
         match self {
             Self::Sol => "lamports",
+            Self::Spl => "token units",
         }
     }
 }
