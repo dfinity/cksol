@@ -5,6 +5,9 @@ use crate::{
     storage::FinalizedQueue,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// Settles finalized SPL sweeps, crediting matching outcomes and quarantining mismatches.
 /// Returns whether progress was made with more finalized sweeps left to process.
 pub async fn credit_finalized_spl_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
