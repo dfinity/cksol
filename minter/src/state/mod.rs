@@ -44,6 +44,7 @@ pub mod event;
 mod nonce_pool;
 pub mod operating_balance;
 mod spl;
+pub mod sweep;
 mod watchlist;
 
 pub use deposits::{
@@ -215,10 +216,14 @@ impl State {
         &self.deposits
     }
 
-    pub(crate) fn finalized_sweeps_round(&mut self, limit: usize) -> Vec<(&Signature, &Sweep)> {
-        self.deposit_cursors
-            .finalize
-            .round(self.deposits.finalized(), limit)
+    /// Borrows the queue and its transient cursor together for round selection.
+    pub(crate) fn finalized_sweeps_with_cursor(
+        &mut self,
+    ) -> (&Sweeps, &mut QueueCursor<Signature>) {
+        (
+            self.deposits.finalized(),
+            &mut self.deposit_cursors.finalize,
+        )
     }
 
     pub(crate) fn pending_mints_round(
