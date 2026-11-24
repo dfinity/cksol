@@ -180,14 +180,18 @@ pub(crate) fn automatic_deposit_rearm_count(outcome: RearmOutcome) -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FinalizedQueue {
     Sol,
+    Spl,
+    FailedSpl,
 }
 
 impl FinalizedQueue {
-    pub(crate) const ALL: [Self; 1] = [Self::Sol];
+    pub(crate) const ALL: [Self; 3] = [Self::Sol, Self::Spl, Self::FailedSpl];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Sol => "sol",
+            Self::Spl => "spl",
+            Self::FailedSpl => "failed_spl",
         }
     }
 

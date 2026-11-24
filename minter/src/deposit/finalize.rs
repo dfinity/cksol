@@ -1,4 +1,4 @@
-//! Settlement rounds of observed sweeps: selection, fetching, retry classification and events.
+//! Settlement rounds shared by SOL and SPL sweeps: selection, fetching, retry classification and events.
 use crate::{
     constants::MAX_CONCURRENT_RPC_CALLS,
     queue_cursor::{KeyRange, QueueCursor},
