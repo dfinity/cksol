@@ -2,7 +2,6 @@ use crate::{
     address::minter_public_key,
     constants::MAX_CONCURRENT_SIGNATURES,
     guard::TimerGuard,
-    queue_cursor::QueueCursor,
     rpc::{Block, SubmitTransactionError, get_recent_block, submit_transaction},
     runtime::CanisterRuntime,
     sol_transfer::CreateTransferError,
@@ -15,21 +14,19 @@ use crate::{
     },
 };
 use canlog::log;
-use cksol_types::DepositSplId;
 use cksol_types_internal::log::Priority;
 use sol_rpc_types::CommitmentLevel;
 use solana_signature::Signature;
-use std::{cell::RefCell, time::Duration};
+use std::time::Duration;
 use thiserror::Error;
+
+#[cfg(test)]
+mod tests;
 
 pub const SWEEP_SPL_DEPOSITS_DELAY: Duration = Duration::from_secs(60);
 const SWEEP_BLOCKHASH_COMMITMENT: CommitmentLevel = CommitmentLevel::Confirmed;
 // Each sweep requests two signatures concurrently: the minter and the deposit owner.
 const MAX_CONCURRENT_SPL_SWEEPS: usize = MAX_CONCURRENT_SIGNATURES / 2;
-
-thread_local! {
-    static CURSOR: RefCell<QueueCursor<DepositSplId>> = const { RefCell::new(QueueCursor::new()) };
-}
 
 /// Submits bounded rounds of independent transfers. Unresolved sweeps keep their fees reserved.
 pub async fn sweep_queued_spl_deposits<R: CanisterRuntime>(runtime: R) {
@@ -50,23 +47,27 @@ pub async fn sweep_queued_spl_deposits<R: CanisterRuntime>(runtime: R) {
             return;
         }
     };
-    let sweeps = read_state(|state| {
+    let sweeps = mutate_state(|state| {
         let limit = (state.spl_sweep_allowance() / SPL_SWEEP_TRANSACTION_FEE)
             .min(MAX_CONCURRENT_SPL_SWEEPS as u64) as usize;
-        CURSOR.with(|cursor| {
+        let queued = {
+            let (queued, cursor) = state.queued_spl_deposits_with_cursor();
             cursor
-                .borrow()
-                .round(state.spl_deposits().queued(), limit)
+                .round(queued, limit)
                 .into_iter()
-                .map(|(id, deposit)| {
-                    let token = state
-                        .supported_spl_token(&deposit.mint)
-                        .expect("BUG: queued SPL mint is unregistered");
-                    SplSweep::plan(*id, deposit.clone(), token, &master_key)
-                        .expect("BUG: queued SPL deposit has an invalid source")
-                })
+                .map(|(id, deposit)| (*id, deposit.clone()))
                 .collect::<Vec<_>>()
-        })
+        };
+        queued
+            .into_iter()
+            .map(|(id, deposit)| {
+                let token = state
+                    .supported_spl_token(&deposit.mint)
+                    .expect("BUG: queued SPL mint is unregistered");
+                SplSweep::plan(id, deposit, token, &master_key)
+                    .expect("BUG: queued SPL deposit has an invalid source")
+            })
+            .collect::<Vec<_>>()
     });
     let block = match get_recent_block(&runtime, SWEEP_BLOCKHASH_COMMITMENT).await {
         Ok(block) => block,
@@ -123,7 +124,12 @@ async fn submit_spl_sweep_transaction<R: CanisterRuntime>(
         return Err(SweepError::BalanceNoLongerCovers);
     }
     // Advance before the signing call, so a failing deposit does not block the next round.
-    CURSOR.with(|cursor| cursor.borrow_mut().advance(sweep.deposit_id()));
+    mutate_state(|state| {
+        state
+            .deposit_cursors_mut()
+            .spl_sweep
+            .advance(sweep.deposit_id())
+    });
     let (transaction, signers) =
         sign_spl_sweep_transaction(runtime, sweep, block.blockhash).await?;
     // A withdrawal may have taken part of the balance during the signing.

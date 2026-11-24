@@ -102,6 +102,7 @@ where
 pub(crate) struct DepositCursors {
     pub(crate) finalize: QueueCursor<Signature>,
     pub(crate) mint: QueueCursor<DepositSolId>,
+    pub(crate) spl_sweep: QueueCursor<cksol_types::DepositSplId>,
 }
 
 /// State of the minter.
@@ -249,6 +250,18 @@ impl State {
 
     pub fn spl_deposits(&self) -> &SplDeposits {
         &self.spl_deposits
+    }
+
+    pub(crate) fn queued_spl_deposits_with_cursor(
+        &mut self,
+    ) -> (
+        &BTreeMap<cksol_types::DepositSplId, QueuedSplDeposit>,
+        &mut QueueCursor<cksol_types::DepositSplId>,
+    ) {
+        (
+            self.spl_deposits.queued(),
+            &mut self.deposit_cursors.spl_sweep,
+        )
     }
 
     pub fn spl_deposit_consolidation_fee(&self) -> u128 {
