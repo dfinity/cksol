@@ -1,8 +1,8 @@
 use crate::{
-    deposit::finalize::credit_finalized_sweep_round,
+    deposit::{finalize::credit_finalized_sweep_round, spl::failure::failed_sweep_reason},
     runtime::CanisterRuntime,
     state::{State, SubmittedSplSweep, SweepMismatch, event::EventType},
-    storage::FinalizedQueue,
+    storage::{FinalizedQueue, record_failed_spl_sweep},
 };
 
 #[cfg(test)]
@@ -52,9 +52,14 @@ pub async fn settle_failed_spl_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
                 .sweep
                 .settle(&outcome.transaction, outcome.meta.as_ref())?;
             // The status reported a failure, so the metadata must not report a success.
-            if !settled.failed {
+            let Some(error) = outcome.meta.as_ref().and_then(|meta| meta.err.clone()) else {
                 return Err(SweepMismatch::TransactionSucceeded.into());
-            }
+            };
+            // The failure is validated and recorded once, so it is counted once.
+            record_failed_spl_sweep(
+                submitted.sweep.deposit().mint,
+                failed_sweep_reason(&error.into()),
+            );
             Ok(EventType::FailedSplSweep {
                 signature,
                 lamports_spent: settled.lamports_spent,
