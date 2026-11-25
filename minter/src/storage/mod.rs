@@ -252,15 +252,17 @@ pub(crate) fn failed_credit_attempt_count(
 pub(crate) enum MintQueue {
     Sol,
     Spl,
+    SplCkSolRefund,
 }
 
 impl MintQueue {
-    pub(crate) const ALL: [Self; 2] = [Self::Sol, Self::Spl];
+    pub(crate) const ALL: [Self; 3] = [Self::Sol, Self::Spl, Self::SplCkSolRefund];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Sol => "sol",
             Self::Spl => "spl",
+            Self::SplCkSolRefund => "spl_cksol_refund",
         }
     }
 

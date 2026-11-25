@@ -2004,7 +2004,11 @@ pub(crate) fn assert_mint_failure_metrics(
     let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
     crate::metrics::encode_failed_mint_metrics(&mut encoder).unwrap();
     let metrics = String::from_utf8(encoder.into_inner()).unwrap();
-    for (queue, label) in [(MintQueue::Sol, "sol"), (MintQueue::Spl, "spl")] {
+    for (queue, label) in [
+        (MintQueue::Sol, "sol"),
+        (MintQueue::Spl, "spl"),
+        (MintQueue::SplCkSolRefund, "spl_cksol_refund"),
+    ] {
         for (reason, reason_label) in [
             (FailedMintReason::Expired, "expired"),
             (FailedMintReason::Rejected, "rejected"),

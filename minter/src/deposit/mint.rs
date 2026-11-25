@@ -19,7 +19,7 @@ impl MintQueue {
     /// The unit of the minted amount, for logs.
     fn unit(self) -> &'static str {
         match self {
-            Self::Sol => "lamports",
+            Self::Sol | Self::SplCkSolRefund => "lamports",
             Self::Spl => "token units",
         }
     }
