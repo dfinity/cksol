@@ -2029,3 +2029,13 @@ pub(crate) fn assert_mint_failure_metrics(
         }
     }
 }
+
+pub fn assert_spl_deposit_metrics(expected: &[&str]) {
+    let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
+    crate::state::read_state(|s| crate::metrics::encode_spl_deposit_metrics(&mut encoder, s))
+        .unwrap();
+    let metrics = String::from_utf8(encoder.into_inner()).unwrap();
+    for line in expected {
+        assert!(metrics.contains(line), "missing {line} in {metrics}");
+    }
+}
