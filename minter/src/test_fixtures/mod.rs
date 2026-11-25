@@ -2008,6 +2008,7 @@ pub(crate) fn assert_mint_failure_metrics(
         (MintQueue::Sol, "sol"),
         (MintQueue::Spl, "spl"),
         (MintQueue::SplCkSolRefund, "spl_cksol_refund"),
+        (MintQueue::SplReimbursement, "spl_reimbursement"),
     ] {
         for (reason, reason_label) in [
             (FailedMintReason::Expired, "expired"),

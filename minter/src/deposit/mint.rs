@@ -20,7 +20,7 @@ impl MintQueue {
     fn unit(self) -> &'static str {
         match self {
             Self::Sol | Self::SplCkSolRefund => "lamports",
-            Self::Spl => "token units",
+            Self::Spl | Self::SplReimbursement => "token units",
         }
     }
 }

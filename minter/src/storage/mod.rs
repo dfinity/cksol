@@ -253,16 +253,23 @@ pub(crate) enum MintQueue {
     Sol,
     Spl,
     SplCkSolRefund,
+    SplReimbursement,
 }
 
 impl MintQueue {
-    pub(crate) const ALL: [Self; 3] = [Self::Sol, Self::Spl, Self::SplCkSolRefund];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::Sol,
+        Self::Spl,
+        Self::SplCkSolRefund,
+        Self::SplReimbursement,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Sol => "sol",
             Self::Spl => "spl",
             Self::SplCkSolRefund => "spl_cksol_refund",
+            Self::SplReimbursement => "spl_reimbursement",
         }
     }
 
