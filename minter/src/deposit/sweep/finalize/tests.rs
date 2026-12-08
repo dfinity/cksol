@@ -2,7 +2,7 @@ use super::credit_finalized_sweeps;
 use crate::{
     constants::MAX_CONCURRENT_RPC_CALLS,
     deposit::sweep::deposit_status,
-    state::{event::EventType, read_state, reset_state},
+    state::{event::EventType, mutate_state, read_state, reset_state},
     storage::{FailedCreditReason, failed_credit_attempt_count, reset_events},
     test_fixtures::{
         EventsAssert, GetTransactionResult, account, devnet_sweep,
@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use cksol_types::{DepositSolId, DepositSolStatus};
-use sol_rpc_types::Lamport;
+use sol_rpc_types::{GetTransactionParams, RpcConfig, RpcSources};
 use solana_signature::Signature;
 use solana_transaction_status_client_types::{
     EncodedConfirmedTransactionWithStatusMeta, EncodedTransaction, TransactionBinaryEncoding,
@@ -33,7 +33,6 @@ async fn should_do_nothing_without_finalized_deposits() {
 
 #[tokio::test]
 async fn should_ask_for_another_round_only_after_crediting_with_sweeps_left_over() {
-    const SWEEPABLE_AMOUNT: Lamport = 25_000_000;
     let cases = [
         (
             "the devnet sweep was credited",
@@ -54,19 +53,7 @@ async fn should_ask_for_another_round_only_after_crediting_with_sweeps_left_over
             .with_increasing_time()
             .add_stub_response(devnet_sweep_response);
         for index in 0..MAX_CONCURRENT_RPC_CALLS {
-            let deposit_id = (devnet_sweep::DEPOSITS.len() + index) as DepositSolId;
-            let account = account(deposit_id as usize + 1);
-            queue(
-                deposit_id,
-                devnet_sweep::fresh_deposit(account, SWEEPABLE_AMOUNT),
-            );
-            let sweep_signature = signature(FRESH_SWEEP_SIGNATURE_INDEX + index);
-            submit_sweep_to(
-                sweep_signature,
-                vec![deposit_id],
-                devnet_sweep::minter_main_address(),
-            );
-            succeed_transaction(sweep_signature);
+            finalize_fresh_sweep(index, FRESH_SWEEP_SIGNATURE_INDEX + index);
             if index + 1 < MAX_CONCURRENT_RPC_CALLS {
                 runtime = runtime.add_stub_response(GetTransactionResult::Consistent(Ok(None)));
             }
@@ -214,42 +201,41 @@ async fn should_quarantine_deposits_if_the_outcome_does_not_match_the_plan() {
 
 #[tokio::test]
 async fn should_credit_a_later_sweep_after_a_round_of_unavailable_outcomes() {
-    for (deviation, expected_reason) in [
-        (0, FailedCreditReason::NotFound),
-        (1, FailedCreditReason::RpcError),
-        (2, FailedCreditReason::InvalidResponse),
-    ] {
+    type Response = fn() -> GetTransactionResult;
+    let cases: [(&str, Response, FailedCreditReason); 3] = [
+        (
+            "the transaction is not returned",
+            || GetTransactionResult::Consistent(Ok(None)),
+            FailedCreditReason::NotFound,
+        ),
+        (
+            "fetching the transaction fails",
+            || GetTransactionResult::Inconsistent(vec![]),
+            FailedCreditReason::RpcError,
+        ),
+        (
+            "the response belongs to a different sweep",
+            // The response belongs to the healthy sweep, not to any blocked sweep.
+            || transaction_response(devnet_sweep::derived_outcome()),
+            FailedCreditReason::InvalidResponse,
+        ),
+    ];
+
+    for (name, unavailable, expected_reason) in cases {
         setup();
         let healthy_signature = finalize_devnet_sweep();
         for index in 0..MAX_CONCURRENT_RPC_CALLS {
-            let deposit_id = (devnet_sweep::DEPOSITS.len() + index) as DepositSolId;
-            queue(
-                deposit_id,
-                devnet_sweep::fresh_deposit(account(deposit_id as usize + 1), 25_000_000),
-            );
-            let signature = signature(index);
-            submit_sweep_to(
-                signature,
-                vec![deposit_id],
-                devnet_sweep::minter_main_address(),
-            );
-            succeed_transaction(signature);
+            finalize_fresh_sweep(index, index);
         }
-        let unavailable = || match deviation {
-            0 => GetTransactionResult::Consistent(Ok(None)),
-            1 => GetTransactionResult::Inconsistent(vec![]),
-            // The response belongs to the healthy sweep, not to any blocked sweep.
-            _ => transaction_response(devnet_sweep::derived_outcome()),
-        };
         let mut first = TestCanisterRuntime::new().with_increasing_time();
         for _ in 0..MAX_CONCURRENT_RPC_CALLS {
             first = first.add_stub_response(unavailable());
         }
         let failed_before =
             FailedCreditReason::ALL.map(|reason| (reason, failed_credit_attempt_count(reason)));
-        assert!(!credit_finalized_sweeps(&first).await);
+        assert!(!credit_finalized_sweeps(&first).await, "{name}");
         let first_calls = first.sent_update_calls();
-        assert_eq!(first_calls.len(), MAX_CONCURRENT_RPC_CALLS);
+        assert_eq!(first_calls.len(), MAX_CONCURRENT_RPC_CALLS, "{name}");
         for (reason, before) in failed_before {
             let expected_increase = if reason == expected_reason {
                 MAX_CONCURRENT_RPC_CALLS as u64
@@ -258,7 +244,8 @@ async fn should_credit_a_later_sweep_after_a_round_of_unavailable_outcomes() {
             };
             assert_eq!(
                 failed_credit_attempt_count(reason) - before,
-                expected_increase
+                expected_increase,
+                "{name}: {reason:?}"
             );
         }
 
@@ -266,11 +253,16 @@ async fn should_credit_a_later_sweep_after_a_round_of_unavailable_outcomes() {
         for _ in 1..MAX_CONCURRENT_RPC_CALLS {
             second = second.add_stub_response(unavailable());
         }
-        assert!(credit_finalized_sweeps(&second).await);
-        assert_eq!(second.sent_update_calls().len(), MAX_CONCURRENT_RPC_CALLS);
+        assert!(credit_finalized_sweeps(&second).await, "{name}");
+        assert_eq!(
+            second.sent_update_calls().len(),
+            MAX_CONCURRENT_RPC_CALLS,
+            "{name}"
+        );
         assert_eq!(
             second.sent_update_calls()[1..],
-            first_calls[..MAX_CONCURRENT_RPC_CALLS - 1]
+            first_calls[..MAX_CONCURRENT_RPC_CALLS - 1],
+            "{name}"
         );
         EventsAssert::from_recorded().expect_contains_event_eq(EventType::CreditedSweep {
             signature: healthy_signature,
@@ -290,13 +282,143 @@ async fn should_credit_a_later_sweep_after_a_round_of_unavailable_outcomes() {
         for _ in 0..MAX_CONCURRENT_RPC_CALLS {
             third = third.add_stub_response(unavailable());
         }
-        assert!(!credit_finalized_sweeps(&third).await);
+        assert!(!credit_finalized_sweeps(&third).await, "{name}");
         let expected: Vec<_> = std::iter::once(first_calls.last().unwrap())
             .chain(first_calls[..MAX_CONCURRENT_RPC_CALLS - 1].iter())
             .cloned()
             .collect();
-        assert_eq!(third.sent_update_calls(), expected);
+        assert_eq!(third.sent_update_calls(), expected, "{name}");
     }
+}
+
+#[tokio::test]
+async fn should_wrap_without_duplicates_after_a_mixed_round_shrinks_the_queue() {
+    // One sweep returns a valid transaction and is credited; the others remain unavailable.
+    // The next round must wrap through the smaller queue and request each remaining sweep once.
+    setup();
+    // Fill exactly one round, with retryable sweeps sorting on both sides of the healthy one.
+    let healthy_signature = finalize_devnet_sweep();
+    // Verify the fixture's byte ordering rather than assuming these numeric indices bracket it.
+    assert!(signature(MAX_CONCURRENT_RPC_CALLS / 2 - 1) < healthy_signature);
+    assert!(healthy_signature < signature(FRESH_SWEEP_SIGNATURE_INDEX));
+    for index in 0..MAX_CONCURRENT_RPC_CALLS - 1 {
+        finalize_sweep_for_mixed_round(index);
+    }
+    let signatures = read_state(|state| {
+        state
+            .deposits()
+            .finalized()
+            .signatures()
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(signatures.len(), MAX_CONCURRENT_RPC_CALLS);
+    // Model a previous round stopping at the smallest key. Selection visits the larger
+    // keys first, then wraps to this key last, leaving the cursor here again.
+    mutate_state(|state| state.deposit_cursors_mut().finalize.advance(signatures[0]));
+    let round: Vec<_> = signatures
+        .iter()
+        .cycle()
+        .skip(1)
+        .take(signatures.len())
+        .copied()
+        .collect();
+    let healthy_index = round
+        .iter()
+        .position(|signature| *signature == healthy_signature)
+        .unwrap();
+    assert!(healthy_index > 0 && healthy_index + 1 < round.len());
+
+    let requested_signatures = |runtime: &TestCanisterRuntime| {
+        runtime
+            .sent_update_calls()
+            .iter()
+            .map(|call| {
+                assert_eq!(call.method, "getTransaction");
+                let (_, _, params): (RpcSources, Option<RpcConfig>, GetTransactionParams) =
+                    call.args();
+                Signature::from(params.signature)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Stub responses in selection order: only the middle healthy entry settles.
+    // The remaining sweeps stay finalized, leaving fewer entries than the round limit.
+    let mut first = TestCanisterRuntime::new().with_increasing_time();
+    for sweep_signature in &round {
+        first = first.add_stub_response(if *sweep_signature == healthy_signature {
+            transaction_response(devnet_sweep::derived_outcome())
+        } else {
+            GetTransactionResult::Consistent(Ok(None))
+        });
+    }
+    assert!(credit_finalized_sweeps(&first).await);
+    let first_signatures = requested_signatures(&first);
+    assert_eq!(first_signatures.len(), MAX_CONCURRENT_RPC_CALLS);
+    assert_eq!(first_signatures, round);
+    read_state(|state| {
+        assert_eq!(
+            state.deposits().finalized().len(),
+            MAX_CONCURRENT_RPC_CALLS - 1
+        );
+        assert_eq!(
+            state.deposits().pending_mints().len(),
+            devnet_sweep::DEPOSITS.len()
+        );
+        assert!(state.deposits().quarantined().is_empty());
+    });
+    EventsAssert::from_recorded().expect_contains_event_eq(EventType::CreditedSweep {
+        signature: healthy_signature,
+        amount_received: devnet_sweep::AMOUNT_RECEIVED,
+        mints: devnet_sweep::mints(),
+    });
+    let events_before_retry = EventsAssert::from_recorded();
+
+    // The cursor still marks the smallest remaining key. Retrying must visit the larger
+    // keys, wrap to that smallest key, and stop before repeating any larger key.
+    let mut retry = TestCanisterRuntime::new().with_increasing_time();
+    for _ in 0..MAX_CONCURRENT_RPC_CALLS - 1 {
+        retry = retry.add_stub_response(GetTransactionResult::Consistent(Ok(None)));
+    }
+    assert!(!credit_finalized_sweeps(&retry).await);
+    // Derive expectations from the planned round, independently of the recorded RPC calls.
+    // Comparing the complete signature sequence catches duplicates, omissions, and ordering changes.
+    let expected_retry_signatures: Vec<_> = round
+        .iter()
+        .copied()
+        .filter(|signature| *signature != healthy_signature)
+        .collect();
+    assert_eq!(requested_signatures(&retry), expected_retry_signatures);
+    // Unavailable outcomes must leave the event log unchanged on this retry.
+    assert_eq!(EventsAssert::from_recorded(), events_before_retry);
+}
+
+/// Adds a finalized sweep with a synthetic signature. The first half sort before the
+/// devnet sweep and the rest after it, placing the readable outcome mid-round.
+fn finalize_sweep_for_mixed_round(index: usize) {
+    let signature_index = if index < MAX_CONCURRENT_RPC_CALLS / 2 {
+        index
+    } else {
+        FRESH_SWEEP_SIGNATURE_INDEX + index
+    };
+    finalize_fresh_sweep(index, signature_index);
+}
+
+/// Queues a fresh deposit and finalizes its sweep. Deposit ids start after the devnet
+/// fixture's deposits; callers choose the signature index to control queue ordering.
+fn finalize_fresh_sweep(index: usize, signature_index: usize) {
+    let deposit_id = (devnet_sweep::DEPOSITS.len() + index) as DepositSolId;
+    queue(
+        deposit_id,
+        devnet_sweep::fresh_deposit(account(deposit_id as usize + 1), 25_000_000),
+    );
+    let sweep_signature = signature(signature_index);
+    submit_sweep_to(
+        sweep_signature,
+        vec![deposit_id],
+        devnet_sweep::minter_main_address(),
+    );
+    succeed_transaction(sweep_signature);
 }
 
 fn setup() {
