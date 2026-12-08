@@ -92,7 +92,10 @@ fn send_result() -> MultiRpcResult<sol_rpc_types::Signature> {
 }
 fn assert_replay() {
     let replayed = replayed_recorded_log();
-    read_state(|state| assert_eq!(state, &replayed));
+    let mut live = read_state(Clone::clone);
+    // Replay restores business state, while scheduling cursors start fresh.
+    *live.deposit_cursors_mut() = Default::default();
+    assert_eq!(live, replayed);
 }
 
 #[tokio::test]
@@ -224,11 +227,15 @@ async fn should_preserve_intent_and_reservation_when_submission_is_ambiguous() {
 async fn should_keep_the_queue_and_balances_when_fetching_the_block_fails() {
     setup(10_000, 2_000_000);
     queue(0, 2);
-    let before = read_state(Clone::clone);
+    let mut before = read_state(Clone::clone);
+    *before.deposit_cursors_mut() = Default::default();
     let runtime =
         test_runtime().add_recent_block(Err(RpcError::ValidationError("unavailable".into())));
     sweep_queued_spl_deposits(runtime).await;
-    read_state(|s| assert_eq!(s, &before));
+    let mut after = read_state(Clone::clone);
+    // Selecting a round may save an end key even if fetching the block fails.
+    *after.deposit_cursors_mut() = Default::default();
+    assert_eq!(after, before);
 }
 
 #[tokio::test]

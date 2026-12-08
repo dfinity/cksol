@@ -134,13 +134,15 @@ fn replayed() -> State {
 }
 fn assert_replay() {
     let replayed = replayed();
-    read_state(|state| assert_eq!(state, &replayed));
+    let mut live = read_state(State::clone);
+    // Replay restores business state, while scheduling cursors start fresh.
+    *live.deposit_cursors_mut() = Default::default();
+    assert_eq!(live, replayed);
 }
 /// The state after an upgrade: rebuilt from the event log, with the volatile cursors reset.
 fn upgrade() {
     let replayed = replayed();
     mutate_state(|state| *state = replayed);
-    crate::deposit::sweep::reset_cursors();
 }
 fn failed_status() -> sol_rpc_types::TransactionStatus {
     let mut status = finalized_status();
