@@ -211,8 +211,19 @@ impl State {
         &self.deposits
     }
 
-    pub(crate) fn deposit_cursors(&self) -> &DepositCursors {
-        &self.deposit_cursors
+    pub(crate) fn finalized_sweeps_round(&mut self, limit: usize) -> Vec<(&Signature, &Sweep)> {
+        self.deposit_cursors
+            .finalize
+            .round(self.deposits.finalized(), limit)
+    }
+
+    pub(crate) fn pending_mints_round(
+        &mut self,
+        limit: usize,
+    ) -> Vec<(&DepositSolId, &PendingMint)> {
+        self.deposit_cursors
+            .mint
+            .round(self.deposits.pending_mints(), limit)
     }
 
     pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {

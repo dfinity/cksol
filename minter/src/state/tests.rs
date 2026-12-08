@@ -45,12 +45,12 @@ fn should_reset_deposit_cursors_with_state() {
         state.deposit_cursors_mut().finalize.advance(signature(1));
         state.deposit_cursors_mut().mint.advance(deposit_id(1));
     });
-    read_state(|state| assert_ne!(state.deposit_cursors(), &DepositCursors::default()));
+    read_state(|state| assert_ne!(state.deposit_cursors, DepositCursors::default()));
 
     reset_state();
     init_state();
 
-    read_state(|state| assert_eq!(state.deposit_cursors(), &DepositCursors::default()));
+    read_state(|state| assert_eq!(state.deposit_cursors, DepositCursors::default()));
 }
 
 mod cache_minter_public_key {
@@ -605,11 +605,11 @@ mod swept_deposits {
             replayed.deposits().pending_mints()[&sibling.deposit_id].created_at_time,
             CREDITED_AT
         );
-        assert_eq!(replayed.deposit_cursors(), &DepositCursors::default());
+        assert_eq!(replayed.deposit_cursors, DepositCursors::default());
         let mut live_without_cursors = read_state(State::clone);
         assert_ne!(
-            live_without_cursors.deposit_cursors(),
-            replayed.deposit_cursors()
+            live_without_cursors.deposit_cursors,
+            replayed.deposit_cursors
         );
         // Compare event-derived state after removing only the transient cursors on a clone.
         *live_without_cursors.deposit_cursors_mut() = DepositCursors::default();

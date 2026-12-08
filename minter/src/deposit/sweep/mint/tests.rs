@@ -385,6 +385,106 @@ async fn should_rotate_past_failed_mints_and_wrap_around() {
     });
 }
 
+#[tokio::test]
+async fn should_retry_old_mints_while_higher_ids_keep_arriving_during_a_ledger_outage() {
+    setup();
+    let limit = MAX_PENDING_MINTS_PER_ROUND;
+    let initial = credit_sweeps_of_deposits(limit + 1);
+    let failed_before = failed_mint_attempt_count(FailedMintReason::LedgerError);
+
+    // Start a rotation containing one more entry than a round can process.
+    let first = mint_runtime((0..limit).map(|_| Err(TransferError::TemporarilyUnavailable)));
+    process_pending_mints(first.clone()).await;
+    assert_eq!(
+        transfer_args_sent_by(&first),
+        initial[..limit]
+            .iter()
+            .map(expected_transfer_arg)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(first.set_timer_call_count(), 0);
+
+    // A full round of new mints arrives while the ledger is still unavailable.
+    // The existing boundary forces a wrap instead of selecting these higher IDs.
+    let arrivals = credit_sweeps_of_deposits(limit);
+    let second = mint_runtime((0..limit).map(|_| Err(TransferError::TemporarilyUnavailable)));
+    process_pending_mints(second.clone()).await;
+    let expected_second: Vec<_> = std::iter::once(&initial[limit])
+        .chain(initial[..limit - 1].iter())
+        .map(expected_transfer_arg)
+        .collect();
+    assert_eq!(transfer_args_sent_by(&second), expected_second);
+    assert_eq!(second.set_timer_call_count(), 0);
+
+    // Arrivals continue. The next rotation retries the remaining old entries before
+    // reaching the first arrivals; it does not skip directly to the latest arrivals.
+    credit_sweeps_of_deposits(limit);
+    let events_before = EventsAssert::from_recorded();
+    let third = mint_runtime((0..limit).map(|_| Err(TransferError::TemporarilyUnavailable)));
+    process_pending_mints(third.clone()).await;
+    let expected_third: Vec<_> = initial[limit - 1..]
+        .iter()
+        .chain(arrivals[..limit - 2].iter())
+        .map(expected_transfer_arg)
+        .collect();
+    assert_eq!(transfer_args_sent_by(&third), expected_third);
+    assert_eq!(third.set_timer_call_count(), 0);
+    assert_eq!(EventsAssert::from_recorded(), events_before);
+    assert_eq!(
+        failed_mint_attempt_count(FailedMintReason::LedgerError) - failed_before,
+        (3 * limit) as u64
+    );
+    read_state(|state| {
+        assert_eq!(state.deposits().pending_mints().len(), 3 * limit + 1);
+        assert!(state.deposits().minted().is_empty());
+        assert!(state.deposits().quarantined().is_empty());
+    });
+}
+
+#[tokio::test]
+async fn should_reschedule_after_a_bounded_round_leaves_new_mints_below_the_limit() {
+    setup();
+    let limit = MAX_PENDING_MINTS_PER_ROUND;
+    let initial = credit_sweeps_of_deposits(limit + 1);
+    let first = mint_runtime((0..limit).map(|_| Err(TransferError::TemporarilyUnavailable)));
+    process_pending_mints(first).await;
+
+    // Remove most of the initial rotation and add two higher IDs. The queue now fits
+    // in one round, but the captured boundary still defers those new entries.
+    for pending in &initial[..limit - 1] {
+        pending.quarantine();
+    }
+    let arrivals = credit_sweeps_of_deposits(2);
+    read_state(|state| assert_eq!(state.deposits().pending_mints().len(), 4));
+
+    let second = mint_runtime([Ok(BLOCK_INDEX.into()), Ok((BLOCK_INDEX + 1).into())]);
+    process_pending_mints(second.clone()).await;
+
+    assert_eq!(
+        transfer_args_sent_by(&second),
+        vec![
+            expected_transfer_arg(&initial[limit]),
+            expected_transfer_arg(&initial[limit - 1]),
+        ]
+    );
+    assert_eq!(second.set_timer_call_count(), 1);
+    read_state(|state| {
+        assert_eq!(state.deposits().minted().len(), 2);
+        assert_eq!(
+            state
+                .deposits()
+                .pending_mints()
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            arrivals
+                .iter()
+                .map(|pending| pending.deposit_id)
+                .collect::<Vec<_>>()
+        );
+    });
+}
+
 fn setup() {
     reset_state();
     reset_events();
@@ -401,7 +501,8 @@ fn credited_pending_mint() -> PendingMintFlow {
 }
 
 fn credit_sweeps_of_deposits(num_deposits: usize) -> Vec<PendingMintFlow> {
-    let deposits: Vec<_> = (0..num_deposits)
+    let first_id = read_state(|state| state.deposits().next_id() as usize);
+    let deposits: Vec<_> = (first_id..first_id + num_deposits)
         .map(|index| DepositFlow::queue(account(index + 1), SWEEPABLE_AMOUNT))
         .collect();
     deposits
@@ -409,7 +510,7 @@ fn credit_sweeps_of_deposits(num_deposits: usize) -> Vec<PendingMintFlow> {
         .enumerate()
         .flat_map(|(sweep_index, deposits)| {
             SweepFlow::of(deposits.iter().copied())
-                .submit(signature(SWEEP_SIGNATURE_INDEX + sweep_index))
+                .submit(signature(SWEEP_SIGNATURE_INDEX + first_id + sweep_index))
                 .succeed()
                 .credit()
                 .mints

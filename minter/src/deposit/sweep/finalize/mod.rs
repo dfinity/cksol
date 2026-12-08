@@ -2,10 +2,7 @@ use crate::{
     constants::MAX_CONCURRENT_RPC_CALLS,
     rpc::get_transaction,
     runtime::CanisterRuntime,
-    state::{
-        Sweep, SweepSettlementError, audit::process_event, event::EventType, mutate_state,
-        read_state,
-    },
+    state::{Sweep, SweepSettlementError, audit::process_event, event::EventType, mutate_state},
     storage::{FailedCreditReason, record_failed_credit_attempt},
 };
 use canlog::log;
@@ -26,14 +23,12 @@ mod tests;
 /// only when this round credited or quarantined a sweep and finalized sweeps are left. A
 /// round whose fetches all failed is retried at the timer interval instead of in a hot loop.
 pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
-    let (finalized_count, round): (usize, Vec<(Signature, Sweep)>) = read_state(|state| {
-        let finalized = state.deposits().finalized();
+    let (finalized_count, round): (usize, Vec<(Signature, Sweep)>) = mutate_state(|state| {
+        let finalized_count = state.deposits().finalized().len();
         (
-            finalized.len(),
+            finalized_count,
             state
-                .deposit_cursors()
-                .finalize
-                .round(finalized, MAX_CONCURRENT_RPC_CALLS)
+                .finalized_sweeps_round(MAX_CONCURRENT_RPC_CALLS)
                 .into_iter()
                 .map(|(signature, sweep)| (*signature, sweep.clone()))
                 .collect(),

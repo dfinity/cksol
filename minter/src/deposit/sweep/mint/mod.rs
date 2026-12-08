@@ -28,8 +28,8 @@ pub async fn process_pending_mints<R: CanisterRuntime>(runtime: R) {
 
     let MintRound {
         pending_mints,
-        more_pending_mints_than_one_round,
-    } = read_state(MintRound::next);
+        more_pending_mints,
+    } = mutate_state(MintRound::next);
 
     if pending_mints.is_empty() {
         return;
@@ -59,31 +59,26 @@ pub async fn process_pending_mints<R: CanisterRuntime>(runtime: R) {
         }
     });
 
-    if round_made_progress && more_pending_mints_than_one_round {
+    if round_made_progress && more_pending_mints {
         runtime.set_timer(Duration::ZERO, process_pending_mints);
     }
 }
 
 struct MintRound {
     pending_mints: Vec<(DepositSolId, PendingMint)>,
-    more_pending_mints_than_one_round: bool,
+    more_pending_mints: bool,
 }
 
 impl MintRound {
-    fn next(state: &State) -> Self {
+    fn next(state: &mut State) -> Self {
+        let pending_mints: Vec<_> = state
+            .pending_mints_round(MAX_PENDING_MINTS_PER_ROUND)
+            .into_iter()
+            .map(|(deposit_id, pending)| (*deposit_id, *pending))
+            .collect();
         Self {
-            pending_mints: state
-                .deposit_cursors()
-                .mint
-                .round(
-                    state.deposits().pending_mints(),
-                    MAX_PENDING_MINTS_PER_ROUND,
-                )
-                .into_iter()
-                .map(|(deposit_id, pending)| (*deposit_id, *pending))
-                .collect(),
-            more_pending_mints_than_one_round: state.deposits().pending_mints().len()
-                > MAX_PENDING_MINTS_PER_ROUND,
+            more_pending_mints: state.deposits().pending_mints().len() > pending_mints.len(),
+            pending_mints,
         }
     }
 }

@@ -32,15 +32,15 @@ pub struct Sweeps {
 }
 
 impl KeyRange<Signature, Sweep> for Sweeps {
-    fn range_from<'a>(
+    fn range<'a>(
         &'a self,
-        start: Bound<Signature>,
-    ) -> impl Iterator<Item = (&'a Signature, &'a Sweep)>
+        bounds: (Bound<Signature>, Bound<Signature>),
+    ) -> impl DoubleEndedIterator<Item = (&'a Signature, &'a Sweep)>
     where
         Signature: 'a,
         Sweep: 'a,
     {
-        self.by_signature.range((start, Bound::Unbounded))
+        self.by_signature.range(bounds)
     }
 
     fn len(&self) -> usize {
