@@ -9,7 +9,14 @@ use std::{
 mod tests;
 
 /// The last selected key. This cursor is transient and resets after an upgrade.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QueueCursor<K>(Option<K>);
+
+impl<K> Default for QueueCursor<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl<K> QueueCursor<K> {
     pub const fn new() -> Self {
@@ -40,7 +47,6 @@ impl<K: Copy + Ord> QueueCursor<K> {
         self.0 = Some(key);
     }
 }
-
 
 /// A queue ordered by key. Ranges yield entries in ascending key order, and
 /// `len` reports the number of entries in the full queue.

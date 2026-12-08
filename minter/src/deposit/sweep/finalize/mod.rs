@@ -1,6 +1,5 @@
 use crate::{
     constants::MAX_CONCURRENT_RPC_CALLS,
-    queue_cursor::QueueCursor,
     rpc::get_transaction,
     runtime::CanisterRuntime,
     state::{
@@ -12,16 +11,6 @@ use crate::{
 use canlog::log;
 use cksol_types_internal::log::Priority;
 use solana_signature::Signature;
-use std::cell::RefCell;
-
-thread_local! {
-    static CURSOR: RefCell<QueueCursor<Signature>> = const { RefCell::new(QueueCursor::new()) };
-}
-
-#[cfg(any(test, feature = "canbench-rs"))]
-pub(super) fn reset_cursor() {
-    CURSOR.with(|cursor| cursor.borrow_mut().clear());
-}
 
 #[cfg(test)]
 mod tests;
@@ -41,8 +30,10 @@ pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
         let finalized = state.deposits().finalized();
         (
             finalized.len(),
-            CURSOR
-                .with(|cursor| cursor.borrow().round(finalized, MAX_CONCURRENT_RPC_CALLS))
+            state
+                .deposit_cursors()
+                .finalize
+                .round(finalized, MAX_CONCURRENT_RPC_CALLS)
                 .into_iter()
                 .map(|(signature, sweep)| (*signature, sweep.clone()))
                 .collect(),
@@ -50,11 +41,16 @@ pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
     });
     let Some((last_signature, _)) = round.last() else {
         // Restart from the head when new entries arrive after the queue drains.
-        CURSOR.with(|cursor| cursor.borrow_mut().clear());
+        mutate_state(|state| state.deposit_cursors_mut().finalize.clear());
         return false;
     };
     // Continue past this round even if all its RPC reads fail.
-    CURSOR.with(|cursor| cursor.borrow_mut().advance(*last_signature));
+    mutate_state(|state| {
+        state
+            .deposit_cursors_mut()
+            .finalize
+            .advance(*last_signature)
+    });
 
     let outcomes = futures::future::join_all(
         round
@@ -119,9 +115,11 @@ pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
         settled_count += 1;
     }
 
-    if read_state(|state| state.deposits().finalized().is_empty()) {
-        // Restart from the head when new entries arrive after the queue drains.
-        CURSOR.with(|cursor| cursor.borrow_mut().clear());
-    }
+    mutate_state(|state| {
+        if state.deposits().finalized().is_empty() {
+            // Restart from the head when new entries arrive after the queue drains.
+            state.deposit_cursors_mut().finalize.clear();
+        }
+    });
     settled_count > 0 && settled_count < finalized_count
 }

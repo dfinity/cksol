@@ -3,6 +3,7 @@ use crate::{
     constants::{FEE_PER_SIGNATURE, GET_BALANCE_CYCLES, RENT_EXEMPTION_THRESHOLD},
     ledger::client::LedgerClient,
     numeric::{LedgerBurnIndex, LedgerMintIndex},
+    queue_cursor::QueueCursor,
     rpc::BlockHeight,
     sol_transfer::{
         BATCH_WITHDRAWAL_TX_FEE, MAX_SIGNATURES, MAX_WITHDRAWALS_PER_NONCE_TX,
@@ -72,7 +73,6 @@ pub fn init_once_state(state: State) {
 
 #[cfg(any(test, feature = "canbench-rs"))]
 pub fn reset_state() {
-    crate::deposit::sweep::reset_cursors();
     STATE.with(|s| {
         *s.borrow_mut() = None;
     });
@@ -87,6 +87,12 @@ where
             .as_mut()
             .expect("BUG: state is not initialized"))
     })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DepositCursors {
+    pub(crate) finalize: QueueCursor<Signature>,
+    pub(crate) mint: QueueCursor<DepositSolId>,
 }
 
 /// State of the minter.
@@ -120,6 +126,7 @@ pub struct State {
     pending_deposit_sol_request_guards: BTreeSet<Account>,
     pending_withdrawal_request_guards: BTreeSet<Account>,
     deposits: Deposits,
+    deposit_cursors: DepositCursors,
     pending_withdrawal_requests: BTreeMap<LedgerBurnIndex, PendingWithdrawalRequest>,
     created_withdrawal_requests: BTreeMap<LedgerBurnIndex, PendingWithdrawalRequest>,
     sent_withdrawal_requests: BTreeMap<LedgerBurnIndex, SentWithdrawalRequest>,
@@ -202,6 +209,14 @@ impl State {
 
     pub fn deposits(&self) -> &Deposits {
         &self.deposits
+    }
+
+    pub(crate) fn deposit_cursors(&self) -> &DepositCursors {
+        &self.deposit_cursors
+    }
+
+    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
+        &mut self.deposit_cursors
     }
 
     pub fn watchlist(&self) -> &Watchlist {
@@ -929,6 +944,7 @@ impl TryFrom<InitArgs> for State {
             pending_deposit_sol_request_guards: BTreeSet::new(),
             pending_withdrawal_request_guards: BTreeSet::new(),
             deposits: Deposits::default(),
+            deposit_cursors: DepositCursors::default(),
             pending_withdrawal_requests: BTreeMap::new(),
             created_withdrawal_requests: BTreeMap::new(),
             sent_withdrawal_requests: BTreeMap::new(),

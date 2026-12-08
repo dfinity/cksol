@@ -37,6 +37,22 @@ proptest! {
     }
 }
 
+#[test]
+fn should_reset_deposit_cursors_with_state() {
+    reset_state();
+    init_state();
+    mutate_state(|state| {
+        state.deposit_cursors_mut().finalize.advance(signature(1));
+        state.deposit_cursors_mut().mint.advance(deposit_id(1));
+    });
+    read_state(|state| assert_ne!(state.deposit_cursors(), &DepositCursors::default()));
+
+    reset_state();
+    init_state();
+
+    read_state(|state| assert_eq!(state.deposit_cursors(), &DepositCursors::default()));
+}
+
 mod cache_minter_public_key {
     use super::*;
     use ic_ed25519::{PocketIcMasterPublicKeyId, PublicKey};
@@ -560,6 +576,14 @@ mod swept_deposits {
         let credited = credit_sweep_of_two_deposits(CREDITED_AT);
         let [to_mint, sibling] = credited.pending_mints();
         to_mint.mint(42);
+        // Scheduling positions are not recorded in the event log.
+        mutate_state(|state| {
+            state
+                .deposit_cursors_mut()
+                .finalize
+                .advance(credited.signature);
+            state.deposit_cursors_mut().mint.advance(to_mint.deposit_id);
+        });
         let recorded_events: Vec<Event> = with_event_iter(|events| events.collect());
 
         let replayed = replay_events(
@@ -581,7 +605,15 @@ mod swept_deposits {
             replayed.deposits().pending_mints()[&sibling.deposit_id].created_at_time,
             CREDITED_AT
         );
-        read_state(|live_state| assert_eq!(&replayed, live_state));
+        assert_eq!(replayed.deposit_cursors(), &DepositCursors::default());
+        let mut live_without_cursors = read_state(State::clone);
+        assert_ne!(
+            live_without_cursors.deposit_cursors(),
+            replayed.deposit_cursors()
+        );
+        // Compare event-derived state after removing only the transient cursors on a clone.
+        *live_without_cursors.deposit_cursors_mut() = DepositCursors::default();
+        assert_eq!(replayed, live_without_cursors);
     }
 
     #[test]
@@ -1085,6 +1117,7 @@ mod state_from_init_args {
                 pending_deposit_sol_request_guards: BTreeSet::new(),
                 pending_withdrawal_request_guards: BTreeSet::new(),
                 deposits: Deposits::default(),
+                deposit_cursors: DepositCursors::default(),
                 pending_withdrawal_requests: BTreeMap::new(),
                 created_withdrawal_requests: BTreeMap::new(),
                 sent_withdrawal_requests: BTreeMap::new(),
