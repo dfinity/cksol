@@ -63,6 +63,7 @@ pub async fn process_pending_mints<R: CanisterRuntime>(runtime: R) {
     });
 
     if read_state(|state| state.deposits().pending_mints().is_empty()) {
+        // Restart from the head when new entries arrive after the queue drains.
         CURSOR.with(|cursor| cursor.borrow_mut().clear());
     }
 

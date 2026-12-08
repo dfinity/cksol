@@ -53,6 +53,7 @@ pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
         )
     });
     let Some((last_signature, _)) = round.last() else {
+        // Restart from the head when new entries arrive after the queue drains.
         CURSOR.with(|cursor| cursor.borrow_mut().clear());
         return false;
     };
@@ -123,6 +124,7 @@ pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
     }
 
     if read_state(|state| state.deposits().finalized().is_empty()) {
+        // Restart from the head when new entries arrive after the queue drains.
         CURSOR.with(|cursor| cursor.borrow_mut().clear());
     }
     settled_count > 0 && settled_count < finalized_count
