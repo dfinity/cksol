@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    ops::Bound::{Excluded, Unbounded},
+    ops::Bound::{self, Excluded, Unbounded},
 };
 
 #[cfg(test)]
@@ -23,16 +23,45 @@ impl<K> QueueCursor<K> {
 
 impl<K: Copy + Ord> QueueCursor<K> {
     /// Selects at most `limit` entries after the cursor, wrapping once.
-    pub fn round<'a, V>(&self, queue: &'a BTreeMap<K, V>, limit: usize) -> Vec<(&'a K, &'a V)> {
+    pub fn round<'a, V>(
+        &self,
+        queue: &'a impl KeyRange<K, V>,
+        limit: usize,
+    ) -> Vec<(&'a K, &'a V)> {
         let start = self.0.map_or(Unbounded, Excluded);
         queue
-            .range((start, Unbounded))
-            .chain(queue.iter())
+            .range_from(start)
+            .chain(queue.range_from(Unbounded))
             .take(queue.len().min(limit))
             .collect()
     }
 
     pub fn advance(&mut self, key: K) {
         self.0 = Some(key);
+    }
+}
+
+
+/// A queue ordered by key. Ranges yield entries in ascending key order, and
+/// `len` reports the number of entries in the full queue.
+pub(crate) trait KeyRange<K, V> {
+    fn range_from<'a>(&'a self, start: Bound<K>) -> impl Iterator<Item = (&'a K, &'a V)>
+    where
+        K: 'a,
+        V: 'a;
+    fn len(&self) -> usize;
+}
+
+impl<K: Ord, V> KeyRange<K, V> for BTreeMap<K, V> {
+    fn range_from<'a>(&'a self, start: Bound<K>) -> impl Iterator<Item = (&'a K, &'a V)>
+    where
+        K: 'a,
+        V: 'a,
+    {
+        self.range((start, Unbounded))
+    }
+
+    fn len(&self) -> usize {
+        BTreeMap::len(self)
     }
 }

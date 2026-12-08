@@ -42,11 +42,7 @@ pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
         (
             finalized.len(),
             CURSOR
-                .with(|cursor| {
-                    cursor
-                        .borrow()
-                        .round(finalized.by_signature(), MAX_CONCURRENT_RPC_CALLS)
-                })
+                .with(|cursor| cursor.borrow().round(finalized, MAX_CONCURRENT_RPC_CALLS))
                 .into_iter()
                 .map(|(signature, sweep)| (*signature, sweep.clone()))
                 .collect(),
