@@ -125,8 +125,10 @@ async fn submit_spl_sweep_transaction<R: CanisterRuntime>(
     }
     // Advance before the signing call, so a failing deposit does not block the next round.
     mutate_state(|state| {
-        let (_, cursor) = state.queued_spl_deposits_with_cursor();
-        cursor.advance(sweep.deposit_id());
+        state
+            .deposit_cursors_mut()
+            .spl_sweep
+            .advance(sweep.deposit_id())
     });
     let (transaction, signers) =
         sign_spl_sweep_transaction(runtime, sweep, block.blockhash).await?;

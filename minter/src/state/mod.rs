@@ -252,6 +252,10 @@ impl State {
         )
     }
 
+    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
+        &mut self.deposit_cursors
+    }
+
     pub fn spl_deposits(&self) -> &SplDeposits {
         &self.spl_deposits
     }
