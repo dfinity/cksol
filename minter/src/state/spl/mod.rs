@@ -66,12 +66,16 @@ impl SupportedSplToken {
 
         validate_canister_id(self.ledger_id)?;
 
-        if self.symbol.trim().is_empty()
-            || !self.symbol.is_ascii()
+        if self.symbol.is_empty()
             || self.symbol.len() > MAX_SYMBOL_BYTES
+            || self.symbol.trim() != self.symbol
+            || !self
+                .symbol
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() || byte == b' ')
         {
             return Err(invalid(
-                "SPL symbol must be non-empty ASCII and at most 20 bytes",
+                "SPL symbol must be 1 to 20 printable ASCII bytes with no leading or trailing spaces",
             ));
         }
 

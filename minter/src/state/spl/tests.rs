@@ -155,6 +155,72 @@ fn should_reject_invalid_registrations() {
 }
 
 #[test]
+fn should_reject_padded_or_non_printable_symbols_in_registrations_and_stored_settings() {
+    let cases = [
+        ("leading space", " USDC"),
+        ("trailing space", "USDC "),
+        ("spaces on both ends", " USDC "),
+        ("newline inside the symbol", "US\nDC"),
+        ("tab inside the symbol", "US\tDC"),
+        ("carriage return inside the symbol", "US\rDC"),
+        ("NUL inside the symbol", "US\0DC"),
+        ("DEL inside the symbol", "US\u{7f}DC"),
+    ];
+    let mut valid = state();
+    valid.upgrade(add(registration())).unwrap();
+
+    for (case, symbol) in cases {
+        let token = SplTokenRegistration {
+            symbol: symbol.into(),
+            ..registration()
+        };
+        assert!(
+            matches!(
+                state().upgrade(add(token)),
+                Err(InvalidStateError::InvalidSplToken(_))
+            ),
+            "registration accepted {case}"
+        );
+
+        let mut stored = valid.clone();
+        stored
+            .supported_spl_tokens
+            .values_mut()
+            .next()
+            .unwrap()
+            .symbol = symbol.into();
+        assert!(
+            matches!(
+                stored.validate(),
+                Err(InvalidStateError::InvalidSplToken(_))
+            ),
+            "stored settings accepted {case}"
+        );
+    }
+}
+
+#[test]
+fn should_preserve_valid_printable_symbols() {
+    let cases = [
+        ("single character", "X".to_string()),
+        ("interior space", "ck TestUSDC".to_string()),
+        ("multiple interior spaces", "ck  USDC".to_string()),
+        ("printable punctuation", "ckUSD.C-1_+".to_string()),
+        ("maximum length", "X".repeat(MAX_SYMBOL_BYTES)),
+    ];
+    for (case, symbol) in cases {
+        let mut state = state();
+        state
+            .upgrade(add(SplTokenRegistration {
+                symbol: symbol.clone(),
+                ..registration()
+            }))
+            .unwrap();
+        assert_eq!(state.supported_spl_tokens()[0].symbol, symbol, "{case}");
+    }
+}
+
+#[test]
 fn should_reject_duplicate_and_unknown_mints_without_partial_registration() {
     let token = registration();
     let cases = [
