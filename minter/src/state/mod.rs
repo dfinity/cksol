@@ -3,6 +3,7 @@ use crate::{
     constants::{FEE_PER_SIGNATURE, GET_BALANCE_CYCLES, RENT_EXEMPTION_THRESHOLD},
     ledger::client::LedgerClient,
     numeric::{LedgerBurnIndex, LedgerMintIndex},
+    queue_cursor::QueueCursor,
     rpc::BlockHeight,
     sol_transfer::{
         BATCH_WITHDRAWAL_TX_FEE, MAX_SIGNATURES, MAX_WITHDRAWALS_PER_NONCE_TX,
@@ -41,6 +42,9 @@ pub mod audit;
 mod deposits;
 pub mod event;
 mod nonce_pool;
+pub mod operating_balance;
+mod spl;
+pub mod sweep;
 mod watchlist;
 
 pub use deposits::{
@@ -88,6 +92,12 @@ where
     })
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DepositCursors {
+    pub(crate) finalize: QueueCursor<Signature>,
+    pub(crate) mint: QueueCursor<DepositSolId>,
+}
+
 /// State of the minter.
 ///
 /// # Design
@@ -119,6 +129,7 @@ pub struct State {
     pending_deposit_sol_request_guards: BTreeSet<Account>,
     pending_withdrawal_request_guards: BTreeSet<Account>,
     deposits: Deposits,
+    deposit_cursors: DepositCursors,
     pending_withdrawal_requests: BTreeMap<LedgerBurnIndex, PendingWithdrawalRequest>,
     created_withdrawal_requests: BTreeMap<LedgerBurnIndex, PendingWithdrawalRequest>,
     sent_withdrawal_requests: BTreeMap<LedgerBurnIndex, SentWithdrawalRequest>,
@@ -131,6 +142,8 @@ pub struct State {
     nonce_pool: DurableNoncePool,
     active_tasks: BTreeSet<TaskType>,
     balance: Lamport,
+    supported_spl_tokens: BTreeMap<Address, spl::SupportedSplToken>,
+    operating_balance: operating_balance::OperatingBalance,
 }
 
 impl State {
@@ -201,6 +214,29 @@ impl State {
 
     pub fn deposits(&self) -> &Deposits {
         &self.deposits
+    }
+
+    /// Borrows the queue and its transient cursor together for round selection.
+    pub(crate) fn finalized_sweeps_with_cursor(
+        &mut self,
+    ) -> (&Sweeps, &mut QueueCursor<Signature>) {
+        (
+            self.deposits.finalized(),
+            &mut self.deposit_cursors.finalize,
+        )
+    }
+
+    pub(crate) fn pending_mints_round(
+        &mut self,
+        limit: usize,
+    ) -> Vec<(&DepositSolId, &PendingMint)> {
+        self.deposit_cursors
+            .mint
+            .round(self.deposits.pending_mints(), limit)
+    }
+
+    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
+        &mut self.deposit_cursors
     }
 
     pub fn watchlist(&self) -> &Watchlist {
@@ -365,7 +401,12 @@ impl State {
                 max_automatic_deposit_fee: self.max_automatic_deposit_fee(),
             });
         }
-        Ok(())
+        spl::validate_tokens(
+            &self.supported_spl_tokens,
+            self.ledger_canister_id,
+            self.sol_rpc_canister_id,
+        )?;
+        self.operating_balance.validate()
     }
 
     fn max_automatic_deposit_fee(&self) -> Lamport {
@@ -386,6 +427,9 @@ impl State {
             deposit_sol_fee,
             nonce_accounts_to_add,
             automatic_deposit_fee,
+            add_spl_tokens,
+            update_spl_tokens,
+            operating_balance_refill,
         }: UpgradeArgs,
     ) -> Result<(), InvalidStateError> {
         if let Some(sol_rpc_canister_id) = sol_rpc_canister_id {
@@ -413,6 +457,10 @@ impl State {
             let nonce_accounts = parse_nonce_accounts(nonce_accounts)?;
             self.ensure_no_incomplete_withdrawal_to(&nonce_accounts)?;
             self.nonce_pool.add_accounts(nonce_accounts)?;
+        }
+        self.supported_spl_tokens = self.updated_spl_tokens(add_spl_tokens, update_spl_tokens)?;
+        if let Some(config) = operating_balance_refill {
+            self.operating_balance.set_config(config);
         }
         self.validate()
     }
@@ -545,15 +593,15 @@ impl State {
         &self.created_withdrawal_requests
     }
 
-    pub fn withdrawal_batches(&self) -> WithdrawalBatches<'_> {
-        WithdrawalBatches {
+    pub fn withdrawal_plans(&self) -> WithdrawalPlans<'_> {
+        WithdrawalPlans {
             pending_requests: self.pending_withdrawal_requests.values().peekable(),
             available_balance: self.balance.saturating_sub(RENT_EXEMPTION_THRESHOLD),
         }
     }
 
     pub fn can_create_withdrawal_transaction(&self) -> bool {
-        self.nonce_pool.num_free_accounts() > 0 && self.withdrawal_batches().next().is_some()
+        self.nonce_pool.num_free_accounts() > 0 && self.withdrawal_plans().next().is_some()
     }
 
     pub fn has_unsigned_withdrawal_transaction(&self) -> bool {
@@ -870,6 +918,8 @@ pub enum InvalidStateError {
     InvalidNonceAccount(String),
     DuplicateNonceAccount(Address),
     NonceAccountIsWithdrawalDestination(Address),
+    InvalidSplToken(String),
+    InvalidOperatingRefillConfig,
 }
 
 impl From<NoncePoolError> for InvalidStateError {
@@ -928,6 +978,7 @@ impl TryFrom<InitArgs> for State {
             pending_deposit_sol_request_guards: BTreeSet::new(),
             pending_withdrawal_request_guards: BTreeSet::new(),
             deposits: Deposits::default(),
+            deposit_cursors: DepositCursors::default(),
             pending_withdrawal_requests: BTreeMap::new(),
             created_withdrawal_requests: BTreeMap::new(),
             sent_withdrawal_requests: BTreeMap::new(),
@@ -940,6 +991,8 @@ impl TryFrom<InitArgs> for State {
             nonce_pool,
             active_tasks: BTreeSet::new(),
             balance: 0,
+            supported_spl_tokens: BTreeMap::new(),
+            operating_balance: operating_balance::OperatingBalance::default(),
         };
         state.validate()?;
         Ok(state)
@@ -953,22 +1006,47 @@ pub struct PendingWithdrawalRequest {
     pub created_at: u64,
 }
 
-/// Groups pending withdrawal requests, oldest first, into batches that the
-/// minter balance can pay for, including one transaction fee per batch and
-/// holding back the rent exemption threshold so a withdrawal transaction can
-/// never leave the main address below it.
+/// A withdrawal transaction to create. SOL requests are batched; other payout kinds
+/// can be added as separate variants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WithdrawalPlan {
+    Sol(Vec<WithdrawalRequest>),
+}
+
+impl std::fmt::Display for WithdrawalPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sol(requests) => {
+                write!(f, "withdrawal batch for burn indices ")?;
+                f.debug_list()
+                    .entries(requests.iter().map(|r| r.burn_block_index))
+                    .finish()
+            }
+        }
+    }
+}
+
+/// Builds affordable withdrawal plans, oldest request first.
+/// Each SOL plan groups requests into a batch with one transaction fee.
+/// Selection keeps the main address at or above the rent exemption threshold.
 ///
 /// Iteration stops at the first request the remaining balance cannot cover,
 /// so requests are never reordered or skipped.
-pub struct WithdrawalBatches<'a> {
+pub struct WithdrawalPlans<'a> {
     pending_requests: Peekable<btree_map::Values<'a, LedgerBurnIndex, PendingWithdrawalRequest>>,
     available_balance: Lamport,
 }
 
-impl Iterator for WithdrawalBatches<'_> {
-    type Item = Vec<WithdrawalRequest>;
+impl Iterator for WithdrawalPlans<'_> {
+    type Item = WithdrawalPlan;
 
     fn next(&mut self) -> Option<Self::Item> {
+        self.next_sol_batch()
+    }
+}
+
+impl WithdrawalPlans<'_> {
+    fn next_sol_batch(&mut self) -> Option<WithdrawalPlan> {
         let mut batch = Vec::new();
         while batch.len() < MAX_WITHDRAWALS_PER_NONCE_TX {
             let reserved_fee = if batch.is_empty() {
@@ -991,7 +1069,11 @@ impl Iterator for WithdrawalBatches<'_> {
             batch.push(pending.request.clone());
             self.pending_requests.next();
         }
-        if batch.is_empty() { None } else { Some(batch) }
+        if batch.is_empty() {
+            None
+        } else {
+            Some(WithdrawalPlan::Sol(batch))
+        }
     }
 }
 
@@ -1027,6 +1109,7 @@ pub enum TaskType {
     FinalizeTransactions,
     WithdrawalProcessing,
     ScanWatchedAddresses,
+    OperatingRefill,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
