@@ -1,6 +1,7 @@
 use crate::state::{DepositOrigin, QuarantineCause, State};
 use crate::storage::{
-    self, FailedCreditReason, FailedMintReason, RearmOutcome, ScanOutcome,
+    self, FailedCreditReason, FailedMintReason, FinalizedQueue, MintQueue,
+    OperatingRefillErrorReason, RearmOutcome, ScanOutcome, TopUpBalanceRead,
     UndecidedWithdrawalReason,
 };
 use crate::utils::timed_sized_map::Timestamp;
@@ -151,26 +152,8 @@ pub fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>, s: &State) -> std::io::Re
         s.collected_automatic_deposit_fees().metric_value(),
         "Sum in Lamports of the automatic deposit fees deducted from the mints of credited sweeps.",
     )?;
-    let mut failed_credit_attempts = w.counter_vec(
-        "failed_credit_attempts",
-        "Number of failed attempts to credit the deposits of a finalized sweep, by reason.",
-    )?;
-    for reason in FailedCreditReason::ALL {
-        failed_credit_attempts = failed_credit_attempts.value(
-            &[("reason", reason.label())],
-            storage::failed_credit_attempt_count(reason).metric_value(),
-        )?;
-    }
-    let mut failed_mint_attempts = w.counter_vec(
-        "failed_mint_attempts",
-        "Number of failed attempts to mint a pending deposit on the ckSOL ledger, by reason.",
-    )?;
-    for reason in FailedMintReason::ALL {
-        failed_mint_attempts = failed_mint_attempts.value(
-            &[("reason", reason.label())],
-            storage::failed_mint_attempt_count(reason).metric_value(),
-        )?;
-    }
+    encode_failed_credit_metrics(w)?;
+    encode_failed_mint_metrics(w)?;
     let mut deposit_address_scans = w.counter_vec(
         "deposit_address_scans",
         "Number of balance scans of watched deposit addresses since the last upgrade, by outcome: a deposit queued, a balance below the minimum deposit amount, or a failed read.",
@@ -214,6 +197,131 @@ pub fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>, s: &State) -> std::io::Re
         undecided_withdrawal_transactions = undecided_withdrawal_transactions.value(
             &[("reason", reason.label())],
             storage::undecided_withdrawal_transaction_count(reason).metric_value(),
+        )?;
+    }
+    encode_operating_balance_metrics(w, s)?;
+    Ok(())
+}
+
+pub(crate) fn encode_failed_credit_metrics(w: &mut MetricsEncoder<Vec<u8>>) -> std::io::Result<()> {
+    let mut failed_credit_attempts = w.counter_vec(
+        "failed_credit_attempts",
+        "Number of failed attempts to settle an observed sweep, by queue and reason.",
+    )?;
+    for queue in FinalizedQueue::ALL {
+        for reason in FailedCreditReason::ALL {
+            failed_credit_attempts = failed_credit_attempts.value(
+                &[("queue", queue.label()), ("reason", reason.label())],
+                storage::failed_credit_attempt_count(queue, reason).metric_value(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn encode_failed_mint_metrics(w: &mut MetricsEncoder<Vec<u8>>) -> std::io::Result<()> {
+    let mut failed_mint_attempts = w.counter_vec(
+        "failed_mint_attempts",
+        "Number of failed mint attempts, by queue and reason.",
+    )?;
+    for queue in MintQueue::ALL {
+        for reason in FailedMintReason::ALL {
+            failed_mint_attempts = failed_mint_attempts.value(
+                &[("queue", queue.label()), ("reason", reason.label())],
+                storage::failed_mint_attempt_count(queue, reason).metric_value(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn encode_operating_balance_metrics(
+    w: &mut MetricsEncoder<Vec<u8>>,
+    s: &State,
+) -> std::io::Result<()> {
+    let operating = s.operating_balance();
+    let config = operating.config();
+    for (name, value, help) in [
+        (
+            "operating_balance",
+            operating.balance(),
+            "Unbacked SOL credited by completed refill burns, in lamports.",
+        ),
+        (
+            "operating_refill_enabled",
+            u64::from(config.enabled),
+            "Whether new automatic operating refills are enabled.",
+        ),
+        (
+            "operating_refill_low_water_mark",
+            config.low_water_mark,
+            "Operating SOL refill threshold in lamports.",
+        ),
+        (
+            "operating_refill_target",
+            config.target,
+            "Operating SOL refill target in lamports.",
+        ),
+        (
+            "operating_refill_pending",
+            u64::from(operating.pending().is_some()),
+            "Whether an operating refill is unresolved.",
+        ),
+        (
+            "operating_refill_quarantined",
+            u64::from(operating.pending().is_some_and(|p| p.quarantined)),
+            "Whether the unresolved refill needs manual reconciliation.",
+        ),
+        (
+            "operating_balance_low",
+            u64::from(config.enabled && operating.balance() < config.low_water_mark),
+            "Whether enabled operating funding is below its low-water mark.",
+        ),
+    ] {
+        w.encode_gauge(name, value.metric_value(), help)?;
+    }
+    w.encode_counter(
+        "operating_refills_completed",
+        operating.completed_refills().metric_value(),
+        "Completed refill burns, including deduplicated burns.",
+    )?;
+    storage::with_unstable_metrics(|m| -> std::io::Result<()> {
+        // Absence after upgrade means no fresh read, not an empty top-up account.
+        w.encode_gauge(
+            "operating_top_up_balance_known",
+            u64::from(m.operating_top_up_balance.is_some()).metric_value(),
+            "Whether the top-up balance has been read since upgrade.",
+        )?;
+        if let Some(TopUpBalanceRead { balance, read_at }) = m.operating_top_up_balance {
+            w.encode_gauge(
+                "operating_top_up_balance",
+                balance.metric_value(),
+                "Last-read ckSOL top-up balance in lamports.",
+            )?;
+            w.encode_gauge(
+                "operating_top_up_underfunded",
+                u64::from(
+                    config.enabled && balance < config.target,
+                )
+                .metric_value(),
+                "Whether the last-read top-up account cannot fund a full refill from zero to target.",
+            )?;
+            w.encode_gauge(
+                "operating_top_up_balance_read_timestamp_seconds",
+                (read_at / NANOS_PER_SECOND).metric_value(),
+                "Time of the last successful top-up balance read, in Unix seconds.",
+            )?;
+        }
+        Ok(())
+    })?;
+    let mut errors = w.counter_vec(
+        "operating_refill_errors",
+        "Refill errors since upgrade, by reason.",
+    )?;
+    for reason in OperatingRefillErrorReason::ALL {
+        errors = errors.value(
+            &[("reason", reason.label())],
+            storage::operating_refill_error_count(reason).metric_value(),
         )?;
     }
     Ok(())

@@ -32,6 +32,11 @@ pub const PROCESS_PENDING_MINTS_DELAY: Duration = Duration::from_mins(1);
 /// in a single round of the minting timer.
 pub const MAX_PENDING_MINTS_PER_ROUND: usize = 10;
 
+/// Minimum configuration gap and amount of a new operating refill burn (0.001 SOL).
+/// Keep this at least as large as the ckSOL ledger transfer fee, so burns do not
+/// depend on the full-balance exception when another donation arrives.
+pub const MIN_OPERATING_REFILL_LAMPORTS: u64 = 1_000_000;
+
 /// The window within which the ckSOL ledger deduplicates transfers by their
 /// `created_at_time`, matching `TRANSACTION_WINDOW` of the ICRC-1 ledger:
 /// <https://github.com/dfinity/ic/blob/d3b3351fa343a893aea2cfa8d39ac6b0d507b477/rs/ledger_suite/icrc1/ledger/src/lib.rs#L65>
@@ -111,3 +116,6 @@ pub const FEE_PER_SIGNATURE: u64 = 5_000;
 ///
 /// See <https://solana.com/docs/core/rent#rent-exempt-minimum>.
 pub const RENT_EXEMPTION_THRESHOLD: u64 = 890_880;
+
+/// Initial manual SPL consolidation fee. Later changes are recorded through UpgradeArgs.
+pub const DEFAULT_SPL_DEPOSIT_CONSOLIDATION_FEE: u128 = 70_000_000_000;
