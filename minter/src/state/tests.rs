@@ -28,6 +28,12 @@ use ic_stable_structures::Storable;
 use proptest::prelude::*;
 use std::borrow::Cow;
 
+impl State {
+    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
+        &mut self.deposit_cursors
+    }
+}
+
 proptest! {
     #[test]
     fn event_minicbor_roundtrip(event in arb_event()) {
@@ -35,6 +41,22 @@ proptest! {
         let decoded = Event::from_bytes(Cow::Borrowed(&bytes));
         assert_eq!(event, decoded);
     }
+}
+
+#[test]
+fn should_reset_deposit_cursors_with_state() {
+    reset_state();
+    init_state();
+    mutate_state(|state| {
+        state.deposit_cursors_mut().finalize.advance(signature(1));
+        state.deposit_cursors_mut().mint.advance(deposit_id(1));
+    });
+    read_state(|state| assert_ne!(state.deposit_cursors, DepositCursors::default()));
+
+    reset_state();
+    init_state();
+
+    read_state(|state| assert_eq!(state.deposit_cursors, DepositCursors::default()));
 }
 
 mod cache_minter_public_key {
@@ -560,6 +582,14 @@ mod swept_deposits {
         let credited = credit_sweep_of_two_deposits(CREDITED_AT);
         let [to_mint, sibling] = credited.pending_mints();
         to_mint.mint(42);
+        // Scheduling positions are not recorded in the event log.
+        mutate_state(|state| {
+            state
+                .deposit_cursors_mut()
+                .finalize
+                .advance(credited.signature);
+            state.deposit_cursors_mut().mint.advance(to_mint.deposit_id);
+        });
         let recorded_events: Vec<Event> = with_event_iter(|events| events.collect());
 
         let replayed = replay_events(
@@ -581,7 +611,15 @@ mod swept_deposits {
             replayed.deposits().pending_mints()[&sibling.deposit_id].created_at_time,
             CREDITED_AT
         );
-        read_state(|live_state| assert_eq!(&replayed, live_state));
+        assert_eq!(replayed.deposit_cursors, DepositCursors::default());
+        let mut live_without_cursors = read_state(State::clone);
+        assert_ne!(
+            live_without_cursors.deposit_cursors,
+            replayed.deposit_cursors
+        );
+        // Compare event-derived state after removing only the transient cursors on a clone.
+        *live_without_cursors.deposit_cursors_mut() = DepositCursors::default();
+        assert_eq!(replayed, live_without_cursors);
     }
 
     #[test]
@@ -1085,6 +1123,7 @@ mod state_from_init_args {
                 pending_deposit_sol_request_guards: BTreeSet::new(),
                 pending_withdrawal_request_guards: BTreeSet::new(),
                 deposits: Deposits::default(),
+                deposit_cursors: DepositCursors::default(),
                 pending_withdrawal_requests: BTreeMap::new(),
                 created_withdrawal_requests: BTreeMap::new(),
                 sent_withdrawal_requests: BTreeMap::new(),
@@ -1097,6 +1136,8 @@ mod state_from_init_args {
                 nonce_pool: DurableNoncePool::default(),
                 active_tasks: BTreeSet::new(),
                 balance: 0,
+                supported_spl_tokens: BTreeMap::new(),
+                operating_balance: super::operating_balance::OperatingBalance::default(),
             }
         );
     }
@@ -1426,7 +1467,7 @@ mod oldest_incomplete_withdrawal_created_at {
     }
 }
 
-mod withdrawal_batches {
+mod withdrawal_plans {
     use super::*;
     use crate::{
         sol_transfer::{BATCH_WITHDRAWAL_TX_FEE, MAX_WITHDRAWALS_PER_NONCE_TX},
@@ -1445,7 +1486,7 @@ mod withdrawal_batches {
     fn should_be_empty_when_no_pending_withdrawals() {
         let state = state();
 
-        assert_eq!(state.withdrawal_batches().next(), None);
+        assert_eq!(state.withdrawal_plans().next(), None);
     }
 
     proptest! {
@@ -1458,9 +1499,9 @@ mod withdrawal_batches {
             let requests = [withdrawal_request(0, amount_to_transfer)];
             accept_withdrawal_requests(&mut state, requests.clone());
 
-            let batches: Vec<_> = state.withdrawal_batches().collect();
+            let plans: Vec<_> = state.withdrawal_plans().collect();
 
-            prop_assert_eq!(batches, vec![vec![requests[0].clone()]]);
+            prop_assert_eq!(plans, vec![WithdrawalPlan::Sol(vec![requests[0].clone()])]);
         }
 
         #[test]
@@ -1474,7 +1515,7 @@ mod withdrawal_batches {
             let requests = [withdrawal_request(0, amount_to_transfer)];
             accept_withdrawal_requests(&mut state, requests);
 
-            prop_assert_eq!(state.withdrawal_batches().next(), None);
+            prop_assert_eq!(state.withdrawal_plans().next(), None);
         }
 
         #[test]
@@ -1486,13 +1527,13 @@ mod withdrawal_batches {
             let requests = withdrawal_requests(NUM_REQUESTS_FOR_TWO_BATCHES);
             accept_withdrawal_requests(&mut state, requests.clone());
 
-            let batches: Vec<_> = state.withdrawal_batches().collect();
+            let plans: Vec<_> = state.withdrawal_plans().collect();
 
             prop_assert_eq!(
-                batches,
+                plans,
                 vec![
-                    requests[..MAX_WITHDRAWALS_PER_NONCE_TX].to_vec(),
-                    requests[MAX_WITHDRAWALS_PER_NONCE_TX..].to_vec()
+                    WithdrawalPlan::Sol(requests[..MAX_WITHDRAWALS_PER_NONCE_TX].to_vec()),
+                    WithdrawalPlan::Sol(requests[MAX_WITHDRAWALS_PER_NONCE_TX..].to_vec())
                 ]
             );
         }
@@ -1506,9 +1547,12 @@ mod withdrawal_batches {
             let requests = withdrawal_requests(NUM_REQUESTS_FOR_TWO_BATCHES);
             accept_withdrawal_requests(&mut state, requests.clone());
 
-            let batches: Vec<_> = state.withdrawal_batches().collect();
+            let plans: Vec<_> = state.withdrawal_plans().collect();
 
-            prop_assert_eq!(batches, vec![requests[..MAX_WITHDRAWALS_PER_NONCE_TX].to_vec()]);
+            prop_assert_eq!(
+                plans,
+                vec![WithdrawalPlan::Sol(requests[..MAX_WITHDRAWALS_PER_NONCE_TX].to_vec())]
+            );
         }
     }
 
@@ -1520,11 +1564,14 @@ mod withdrawal_batches {
         state.balance =
             MINIMUM_WITHDRAWAL_AMOUNT + BATCH_WITHDRAWAL_TX_FEE + RENT_EXEMPTION_THRESHOLD - 1;
 
-        assert_eq!(state.withdrawal_batches().next(), None);
+        assert_eq!(state.withdrawal_plans().next(), None);
 
         state.balance += 1;
 
-        assert_eq!(state.withdrawal_batches().next(), Some(requests.to_vec()));
+        assert_eq!(
+            state.withdrawal_plans().next(),
+            Some(WithdrawalPlan::Sol(requests.to_vec()))
+        );
     }
 
     #[test]
@@ -1538,7 +1585,7 @@ mod withdrawal_batches {
         };
         accept_withdrawal_requests(&mut state, [request]);
 
-        assert_eq!(state.withdrawal_batches().next(), None);
+        assert_eq!(state.withdrawal_plans().next(), None);
     }
 
     #[test]
@@ -1553,9 +1600,9 @@ mod withdrawal_batches {
         ];
         accept_withdrawal_requests(&mut state, requests.clone());
 
-        let batches: Vec<_> = state.withdrawal_batches().collect();
+        let plans: Vec<_> = state.withdrawal_plans().collect();
 
-        assert_eq!(batches, vec![vec![requests[0].clone()]]);
+        assert_eq!(plans, vec![WithdrawalPlan::Sol(vec![requests[0].clone()])]);
     }
 
     #[test]

@@ -1,8 +1,10 @@
 use crate::{
     constants::{FEE_PER_SIGNATURE, RENT_EXEMPTION_THRESHOLD},
+    queue_cursor::KeyRange,
     state::{
         DepositOrigin, QueuedDeposit,
         event::{CreditedDeposit, VersionedMessage},
+        sweep::validate_sweep_transaction,
     },
 };
 use cksol_types::DepositSolId;
@@ -14,7 +16,7 @@ use solana_signature::Signature;
 use solana_system_interface::instruction;
 use solana_transaction::{Instruction, Message, versioned::VersionedTransaction};
 use solana_transaction_status_client_types::UiTransactionStatusMeta;
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{cmp::Reverse, collections::BTreeMap, ops::Bound};
 use thiserror::Error;
 
 #[cfg(test)]
@@ -28,6 +30,23 @@ mod tests;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sweeps {
     by_signature: BTreeMap<Signature, Sweep>,
+}
+
+impl KeyRange<Signature, Sweep> for Sweeps {
+    fn range<'a>(
+        &'a self,
+        bounds: (Bound<Signature>, Bound<Signature>),
+    ) -> impl DoubleEndedIterator<Item = (&'a Signature, &'a Sweep)>
+    where
+        Signature: 'a,
+        Sweep: 'a,
+    {
+        self.by_signature.range(bounds)
+    }
+
+    fn len(&self) -> usize {
+        Sweeps::len(self)
+    }
 }
 
 impl Sweeps {
@@ -234,24 +253,8 @@ impl Sweep {
         transaction: &VersionedTransaction,
         meta: Option<&UiTransactionStatusMeta>,
     ) -> Result<SettledSweep, SweepSettlementError> {
-        let meta = meta.ok_or(UnreadableOutcome::NoMetaField)?;
-        if let Some(error) = &meta.err {
-            return Err(SweepMismatch::TransactionFailed {
-                error: error.to_string(),
-            }
-            .into());
-        }
-        let solana_message::VersionedMessage::Legacy(message) = &transaction.message else {
-            return Err(SweepMismatch::UnexpectedMessage.into());
-        };
-        if message != &self.sweep_message(message.recent_blockhash) {
-            return Err(SweepMismatch::UnexpectedMessage.into());
-        }
-        if meta.pre_balances.len() != message.account_keys.len()
-            || meta.post_balances.len() != message.account_keys.len()
-        {
-            return Err(UnreadableOutcome::IncompleteBalances.into());
-        }
+        let (message, meta) =
+            validate_sweep_transaction(transaction, meta, |hash| self.sweep_message(hash))?;
         if meta.fee > self.fee() {
             return Err(SweepMismatch::UnexpectedFee {
                 expected: self.fee(),
