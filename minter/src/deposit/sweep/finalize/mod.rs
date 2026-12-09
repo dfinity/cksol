@@ -1,7 +1,8 @@
 use crate::{
-    deposit::finalize::{FinalizedQueue, credit_finalized_sweep_round},
+    deposit::finalize::credit_finalized_sweep_round,
     runtime::CanisterRuntime,
     state::{State, Sweep, event::EventType},
+    storage::FinalizedQueue,
 };
 
 #[cfg(test)]

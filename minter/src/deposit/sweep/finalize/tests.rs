@@ -3,7 +3,7 @@ use crate::{
     constants::MAX_CONCURRENT_RPC_CALLS,
     deposit::sweep::deposit_status,
     state::{event::EventType, mutate_state, read_state, reset_state},
-    storage::{FailedCreditReason, failed_credit_attempt_count, reset_events},
+    storage::{FailedCreditReason, FinalizedQueue, failed_credit_attempt_count, reset_events},
     test_fixtures::{
         EventsAssert, GetTransactionResult, account, devnet_sweep,
         events::{queue, submit_sweep_to, succeed_transaction},
@@ -98,7 +98,11 @@ async fn should_credit_the_amount_received_by_the_main_account() {
         );
     });
     for reason in FailedCreditReason::ALL {
-        assert_eq!(failed_credit_attempt_count(reason), 0, "{reason:?}");
+        assert_eq!(
+            failed_credit_attempt_count(FinalizedQueue::Sol, reason),
+            0,
+            "{reason:?}"
+        );
     }
 }
 
@@ -143,6 +147,12 @@ async fn should_keep_deposits_finalized_until_the_outcome_can_be_read() {
         setup();
         let sweep_signature = finalize_devnet_sweep();
         let events_before = EventsAssert::from_recorded();
+        let counts_before = FailedCreditReason::ALL.map(|reason| {
+            (
+                reason,
+                failed_credit_attempt_count(FinalizedQueue::Sol, reason),
+            )
+        });
         let runtime = TestCanisterRuntime::new()
             .with_increasing_time()
             .add_stub_response(response());
@@ -166,7 +176,25 @@ async fn should_keep_deposits_finalized_until_the_outcome_can_be_read() {
             },
             "{name}"
         );
-        assert_eq!(failed_credit_attempt_count(expected_reason), 1, "{name}");
+        assert_eq!(
+            failed_credit_attempt_count(FinalizedQueue::Sol, expected_reason),
+            1,
+            "{name}"
+        );
+        let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
+        crate::metrics::encode_failed_credit_metrics(&mut encoder).unwrap();
+        let metrics = String::from_utf8(encoder.into_inner()).unwrap();
+        for (reason, before) in counts_before {
+            let count = before + u64::from(reason == expected_reason);
+            let expected = format!(
+                "failed_credit_attempts{{queue=\"sol\",reason=\"{}\"}} {count} 0",
+                reason.label()
+            );
+            assert!(
+                metrics.lines().any(|line| line == expected),
+                "{name}: missing {expected} in {metrics}"
+            );
+        }
     }
 }
 
@@ -196,7 +224,10 @@ async fn should_quarantine_deposits_if_the_outcome_does_not_match_the_plan() {
             signature: sweep_signature.into()
         }
     );
-    assert_eq!(failed_credit_attempt_count(FailedCreditReason::Mismatch), 1);
+    assert_eq!(
+        failed_credit_attempt_count(FinalizedQueue::Sol, FailedCreditReason::Mismatch),
+        1
+    );
 }
 
 #[tokio::test]
@@ -231,8 +262,12 @@ async fn should_credit_a_later_sweep_after_a_round_of_unavailable_outcomes() {
         for _ in 0..MAX_CONCURRENT_RPC_CALLS {
             first = first.add_stub_response(unavailable());
         }
-        let failed_before =
-            FailedCreditReason::ALL.map(|reason| (reason, failed_credit_attempt_count(reason)));
+        let failed_before = FailedCreditReason::ALL.map(|reason| {
+            (
+                reason,
+                failed_credit_attempt_count(FinalizedQueue::Sol, reason),
+            )
+        });
         assert!(!credit_finalized_sweeps(&first).await, "{name}");
         let first_calls = first.sent_update_calls();
         assert_eq!(first_calls.len(), MAX_CONCURRENT_RPC_CALLS, "{name}");
@@ -243,7 +278,7 @@ async fn should_credit_a_later_sweep_after_a_round_of_unavailable_outcomes() {
                 0
             };
             assert_eq!(
-                failed_credit_attempt_count(reason) - before,
+                failed_credit_attempt_count(FinalizedQueue::Sol, reason) - before,
                 expected_increase,
                 "{name}: {reason:?}"
             );

@@ -1,7 +1,7 @@
 use crate::state::{DepositOrigin, QuarantineCause, State};
 use crate::storage::{
-    self, FailedCreditReason, FailedMintReason, OperatingRefillErrorReason, RearmOutcome,
-    ScanOutcome, TopUpBalanceRead, UndecidedWithdrawalReason,
+    self, FailedCreditReason, FailedMintReason, FinalizedQueue, OperatingRefillErrorReason,
+    RearmOutcome, ScanOutcome, TopUpBalanceRead, UndecidedWithdrawalReason,
 };
 use crate::utils::timed_sized_map::Timestamp;
 use ic_metrics_encoder::MetricsEncoder;
@@ -151,16 +151,7 @@ pub fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>, s: &State) -> std::io::Re
         s.collected_automatic_deposit_fees().metric_value(),
         "Sum in Lamports of the automatic deposit fees deducted from the mints of credited sweeps.",
     )?;
-    let mut failed_credit_attempts = w.counter_vec(
-        "failed_credit_attempts",
-        "Number of failed attempts to credit the deposits of a finalized sweep, by reason.",
-    )?;
-    for reason in FailedCreditReason::ALL {
-        failed_credit_attempts = failed_credit_attempts.value(
-            &[("reason", reason.label())],
-            storage::failed_credit_attempt_count(reason).metric_value(),
-        )?;
-    }
+    encode_failed_credit_metrics(w)?;
     let mut failed_mint_attempts = w.counter_vec(
         "failed_mint_attempts",
         "Number of failed attempts to mint a pending deposit on the ckSOL ledger, by reason.",
@@ -217,6 +208,22 @@ pub fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>, s: &State) -> std::io::Re
         )?;
     }
     encode_operating_balance_metrics(w, s)?;
+    Ok(())
+}
+
+pub(crate) fn encode_failed_credit_metrics(w: &mut MetricsEncoder<Vec<u8>>) -> std::io::Result<()> {
+    let mut failed_credit_attempts = w.counter_vec(
+        "failed_credit_attempts",
+        "Number of failed attempts to settle an observed sweep, by queue and reason.",
+    )?;
+    for queue in FinalizedQueue::ALL {
+        for reason in FailedCreditReason::ALL {
+            failed_credit_attempts = failed_credit_attempts.value(
+                &[("queue", queue.label()), ("reason", reason.label())],
+                storage::failed_credit_attempt_count(queue, reason).metric_value(),
+            )?;
+        }
+    }
     Ok(())
 }
 

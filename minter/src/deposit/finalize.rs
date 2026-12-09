@@ -5,25 +5,11 @@ use crate::{
     rpc::{FetchedTransaction, get_transaction},
     runtime::CanisterRuntime,
     state::{State, SweepSettlementError, audit::process_event, event::EventType, mutate_state},
-    storage::{FailedCreditReason, record_failed_credit_attempt},
+    storage::{FailedCreditReason, FinalizedQueue},
 };
 use canlog::log;
 use cksol_types_internal::log::Priority;
 use solana_signature::Signature;
-
-/// The queues of observed sweeps that settle on a timer, each with its own rotation cursor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FinalizedQueue {
-    Sol,
-}
-
-impl FinalizedQueue {
-    fn record_failed_credit(self, reason: FailedCreditReason) {
-        match self {
-            Self::Sol => record_failed_credit_attempt(reason),
-        }
-    }
-}
 
 /// Settles matching sweep outcomes and quarantines mismatches. Unreadable outcomes stay queued.
 /// Returns whether this round made progress and sweeps are left in the queue.
