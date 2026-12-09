@@ -1264,7 +1264,7 @@ fn should_record_dropped_deposits_by_id_and_preserve_new_event_tags() {
                 signature: sig,
                 lamports_spent: 5_000,
             },
-            35,
+            34,
             vec![5_000],
         ),
     ] {

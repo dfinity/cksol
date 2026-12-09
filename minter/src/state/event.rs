@@ -339,7 +339,7 @@ pub enum EventType {
     },
     /// The actual cost of an SPL sweep recorded as failed by [`EventType::FailedTransaction`]
     /// was validated. The unspent reservation is returned and the deposit is dropped.
-    #[n(35)]
+    #[n(34)]
     FailedSplSweep {
         /// The signature of the failed sweep transaction.
         #[cbor(n(0), with = "cbor::signature")]
