@@ -28,6 +28,12 @@ use ic_stable_structures::Storable;
 use proptest::prelude::*;
 use std::borrow::Cow;
 
+impl State {
+    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
+        &mut self.deposit_cursors
+    }
+}
+
 proptest! {
     #[test]
     fn event_minicbor_roundtrip(event in arb_event()) {
