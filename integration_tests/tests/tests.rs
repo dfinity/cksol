@@ -1761,18 +1761,20 @@ mod metrics_tests {
             .assert_contains_metric_matching(r#"dropped_deposits\{origin="manual"\} 0 \d+"#)
             .assert_contains_metric_matching(r#"dropped_deposits\{origin="automatic"\} 0 \d+"#)
             .assert_contains_metric_matching(
-                r#"failed_credit_attempts\{reason="not_found"\} 0 \d+"#,
+                r#"failed_credit_attempts\{queue="sol",reason="not_found"\} 0 \d+"#,
             )
             .assert_contains_metric_matching(
-                r#"failed_credit_attempts\{reason="rpc_error"\} 0 \d+"#,
+                r#"failed_credit_attempts\{queue="sol",reason="rpc_error"\} 0 \d+"#,
             )
             .assert_contains_metric_matching(
-                r#"failed_credit_attempts\{reason="invalid_response"\} 0 \d+"#,
+                r#"failed_credit_attempts\{queue="sol",reason="invalid_response"\} 0 \d+"#,
             )
             .assert_contains_metric_matching(
-                r#"failed_credit_attempts\{reason="unreadable"\} 0 \d+"#,
+                r#"failed_credit_attempts\{queue="sol",reason="unreadable"\} 0 \d+"#,
             )
-            .assert_contains_metric_matching(r#"failed_credit_attempts\{reason="mismatch"\} 0 \d+"#)
+            .assert_contains_metric_matching(
+                r#"failed_credit_attempts\{queue="sol",reason="mismatch"\} 0 \d+"#,
+            )
             .assert_contains_metric_matching(r#"failed_mint_attempts\{reason="expired"\} 0 \d+"#)
             .assert_contains_metric_matching(r#"failed_mint_attempts\{reason="rejected"\} 0 \d+"#)
             .assert_contains_metric_matching(
