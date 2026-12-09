@@ -174,20 +174,17 @@ pub struct SplTokenRegistration {
     /// The token's ckSPL ledger canister.
     #[cfg_attr(feature = "event", n(3), cbor(with = "icrc_cbor::principal"))]
     pub ledger_id: Principal,
-    /// Optional index canister for client discovery.
-    #[cfg_attr(feature = "event", n(4), cbor(with = "icrc_cbor::principal::option"))]
-    pub index_id: Option<Principal>,
     /// The ckSPL ledger symbol.
-    #[cfg_attr(feature = "event", n(5))]
+    #[cfg_attr(feature = "event", n(4))]
     pub symbol: String,
     /// Minimum net deposit in the token's smallest units.
-    #[cfg_attr(feature = "event", n(6))]
+    #[cfg_attr(feature = "event", n(5))]
     pub minimum_deposit_amount: u64,
     /// Fixed deposit fee in the token's smallest units.
-    #[cfg_attr(feature = "event", n(7))]
+    #[cfg_attr(feature = "event", n(6))]
     pub deposit_fee: u64,
     /// Whether new deposits are paused.
-    #[cfg_attr(feature = "event", n(8))]
+    #[cfg_attr(feature = "event", n(7))]
     pub deposits_paused: bool,
 }
 

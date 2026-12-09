@@ -383,8 +383,6 @@ pub struct SplTokenInfo {
     pub decimals: u8,
     /// The ckSPL ledger canister.
     pub ledger_id: Principal,
-    /// Optional index canister.
-    pub index_id: Option<Principal>,
     /// The ckSPL ledger symbol.
     pub symbol: String,
     /// Minimum net deposit in the token's smallest units.

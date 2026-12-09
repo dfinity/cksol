@@ -263,16 +263,16 @@ The initialization and upgrade code enforces these constraints. An upgrade that 
 2. **`minimum_deposit_amount` > 0**, and `minimum_deposit_amount + deposit_fee` must fit in `nat64`.
 3. **Token program**: only the classic SPL Token program is accepted.
 4. **Symbol**: non-empty ASCII of at most 20 bytes.
-5. **Ledger and index IDs**: not the anonymous or management principal, and not already in use by another token, the ckSOL ledger or the SOL RPC canister.
+5. **Ledger IDs**: not the anonymous or management principal, and not already in use by another token, the ckSOL ledger or the SOL RPC canister.
 6. **Refill settings**: when enabled, `0 < low_water_mark < target`.
 
 `withdrawal_fee_token` has no constraint; zero is allowed.
 
 ### 3.4. Registration and Operating Funds
 
-Tokens are registered with `UpgradeArgs.add_spl_tokens`, not a public endpoint or an orchestrator call. Registration supplies the mint, classic program, decimals, ledger ID, optional index ID, symbol, deposit minimum, deposit fee, deposit pause and optional token withdrawal fee.
+Tokens are registered with `UpgradeArgs.add_spl_tokens`, not a public endpoint or an orchestrator call. Registration supplies the mint, classic program, decimals, ledger ID, symbol, deposit minimum, deposit fee, deposit pause and optional token withdrawal fee.
 
-The minter validates syntax, program, symbols, amount bounds and registry identities without RPC or ledger calls. Each mint is registered once. Ledger/index IDs cannot be reused or collide with the ckSOL ledger or SOL RPC canister. Mint properties, ledger setup and treasury accounts are checked through the registration checklist, not during the upgrade. An invalid upgrade traps and is rolled back by the IC.
+The minter validates syntax, program, symbols, amount bounds and registry identities without RPC or ledger calls. Each mint is registered once. Ledger IDs cannot be reused or collide with the ckSOL ledger or SOL RPC canister. Mint properties, ledger setup and treasury accounts are checked through the registration checklist, not during the upgrade. An invalid upgrade traps and is rolled back by the IC.
 
 `update_spl_tokens` can change the deposit minimum, deposit fee, deposit pause and token withdrawal fee. Other registration fields stay fixed. Omitted fields retain their values; explicit zero or false sets them. A deposit pause stops new deposits but leaves accepted work and withdrawals active. There is no per-token withdrawal pause.
 
@@ -348,12 +348,11 @@ New upgrade fields follow existing indices 0–7:
 | 1 | `token_program` | `text` |
 | 2 | `decimals` | `nat8` |
 | 3 | `ledger_id` | `principal` |
-| 4 | `index_id` | `opt principal` |
-| 5 | `symbol` | `text` |
-| 6 | `minimum_deposit_amount` | `nat64` |
-| 7 | `deposit_fee` | `nat64` |
-| 8 | `deposits_paused` | `bool` |
-| 9 | `withdrawal_fee_token` | `opt nat64` |
+| 4 | `symbol` | `text` |
+| 5 | `minimum_deposit_amount` | `nat64` |
+| 6 | `deposit_fee` | `nat64` |
+| 7 | `deposits_paused` | `bool` |
+| 8 | `withdrawal_fee_token` | `opt nat64` |
 
 `SplTokenUpdate` identifies the mint at index 0. Its optional settings are 1: `minimum_deposit_amount`, 2: `deposit_fee`, 3: `deposits_paused`, and 4: `withdrawal_fee_token`. Each setting is optional: amount settings use `opt nat64`, and the pause uses `opt bool`.
 
@@ -373,7 +372,7 @@ The existing [ckSOL API](design.md#36-api) is extended with these endpoints. The
 | `get_operating_balance` | Query | No arguments; returns operating `balance` and the ckSOL `top_up_account` |
 | `get_minter_info` | Query | Existing result plus token discovery, deposit cycle charges, collected token fees and the SPL halt flag |
 
-`Address` is base58 text; deposit and withdrawal IDs are `nat64`. A token discovery entry includes mint/program/decimals, ledger/index IDs, symbol, deposit minimum/fee, deposit pause, `withdrawal_fee_token`, `minimum_withdrawal_amount`, `withdrawal_fee_cksol`, `refundable_rent` and `total_withdrawal_fee_cksol`. Optional `supported_spl_tokens` distinguishes older responses from an empty supported-token list. Collected deposit and withdrawal fees are separate per-mint lists in `MinterInfo`, with `nat` totals.
+`Address` is base58 text; deposit and withdrawal IDs are `nat64`. A token discovery entry includes mint/program/decimals, ledger ID, symbol, deposit minimum/fee, deposit pause, `withdrawal_fee_token`, `minimum_withdrawal_amount`, `withdrawal_fee_cksol`, `refundable_rent` and `total_withdrawal_fee_cksol`. Clients discover the index from the token ledger through [ICRC-106](https://github.com/dfinity/ICRC/blob/main/ICRCs/ICRC-106/ICRC-106.md). Optional `supported_spl_tokens` distinguishes older responses from an empty supported-token list. Collected deposit and withdrawal fees are separate per-mint lists in `MinterInfo`, with `nat` totals.
 
 Deposit status is `NotFound`, `Queued`, `Swept`, `Finalized`, `Minted`, `Dropped` or `Quarantined`. `Queued` exposes captured balance and fee; transaction states identify the sweep signature; `Minted` returns the ledger block index and amount.
 
@@ -447,7 +446,7 @@ SPL withdrawals reuse the destination validation of SOL withdrawals and add no b
 Registration does not install or inspect a ledger. Before proposing a mainnet registration:
 
 - [ ] Verify the mint, classic program, decimals and intended asset. Agree ledger names and symbols that distinguish these tokens from Ethereum-backed tokens.
-- [ ] Verify the separate token ledger's decimals, fees and minting account: the ckSOL minter principal with its default subaccount. Verify that its `max_memo_length` is at least 81 bytes. Verify any index points to that ledger.
+- [ ] Verify the separate token ledger's decimals, fees and minting account: the ckSOL minter principal with its default subaccount. Verify that its `max_memo_length` is at least 81 bytes. Verify that the ledger has its index principal configured and returns the intended index through `icrc106_get_index_principal` (ICRC-106).
 - [ ] Derive and create the treasury ATA from the minter's main address and the mint. Verify its program, owner, mint and usable state; include its address in the proposal.
 - [ ] Review the registration settings and fee units. Check the gross deposit threshold and the ckSOL fee plus rent quote.
 - [ ] Fund the top-up account returned by `get_operating_balance`. Verify refill settings and the initial refill.

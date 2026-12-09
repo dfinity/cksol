@@ -21,7 +21,6 @@ pub(super) struct SupportedSplToken {
     token_program: Address,
     decimals: u8,
     ledger_id: Principal,
-    index_id: Option<Principal>,
     symbol: String,
     minimum_deposit_amount: u64,
     deposit_fee: u64,
@@ -40,7 +39,7 @@ fn parse_address(value: &str) -> Result<Address, InvalidStateError> {
 fn validate_canister_id(id: Principal) -> Result<(), InvalidStateError> {
     if id == Principal::anonymous() || id == Principal::management_canister() {
         return Err(invalid(
-            "SPL ledger and index IDs cannot be anonymous or management principals",
+            "SPL ledger IDs cannot be anonymous or management principals",
         ));
     }
     Ok(())
@@ -53,7 +52,6 @@ impl SupportedSplToken {
             token_program: parse_address(&args.token_program)?,
             decimals: args.decimals,
             ledger_id: args.ledger_id,
-            index_id: args.index_id,
             symbol: args.symbol,
             minimum_deposit_amount: args.minimum_deposit_amount,
             deposit_fee: args.deposit_fee,
@@ -67,9 +65,6 @@ impl SupportedSplToken {
         }
 
         validate_canister_id(self.ledger_id)?;
-        if let Some(index_id) = self.index_id {
-            validate_canister_id(index_id)?;
-        }
 
         if self.symbol.trim().is_empty()
             || !self.symbol.is_ascii()
@@ -111,7 +106,6 @@ impl SupportedSplToken {
             token_program: self.token_program.into(),
             decimals: self.decimals,
             ledger_id: self.ledger_id,
-            index_id: self.index_id,
             symbol: self.symbol.clone(),
             minimum_deposit_amount: self.minimum_deposit_amount,
             deposit_fee: self.deposit_fee,
@@ -201,12 +195,11 @@ pub(super) fn validate_tokens(
     let mut canister_ids = BTreeSet::from([cksol_ledger_id, sol_rpc_canister_id]);
     for token in tokens.values() {
         token.validate()?;
-        for id in std::iter::once(token.ledger_id).chain(token.index_id) {
-            if !canister_ids.insert(id) {
-                return Err(invalid(format!(
-                    "SPL ledger or index {id} is already in use"
-                )));
-            }
+        if !canister_ids.insert(token.ledger_id) {
+            return Err(invalid(format!(
+                "SPL ledger {} is already in use",
+                token.ledger_id
+            )));
         }
     }
     Ok(())

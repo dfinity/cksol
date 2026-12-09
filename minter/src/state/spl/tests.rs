@@ -20,7 +20,6 @@ fn registration() -> SplTokenRegistration {
         token_program: CLASSIC_TOKEN_PROGRAM.to_string(),
         decimals: 6,
         ledger_id: Principal::from_slice(&[42, 1]),
-        index_id: Some(Principal::from_slice(&[43, 1])),
         symbol: "ckTestUSDC".into(),
         minimum_deposit_amount: 100,
         deposit_fee: 10,
@@ -60,7 +59,6 @@ fn should_register_and_discover_tokens_without_changing_sol_configuration() {
             token_program: CLASSIC_TOKEN_PROGRAM.into(),
             decimals: token.decimals,
             ledger_id: token.ledger_id,
-            index_id: token.index_id,
             symbol: token.symbol,
             minimum_deposit_amount: token.minimum_deposit_amount,
             deposit_fee: token.deposit_fee,
@@ -136,10 +134,7 @@ fn should_reject_invalid_registrations() {
     token.ledger_id = Principal::anonymous();
     invalid_tokens.push(token);
     let mut token = registration();
-    token.index_id = Some(Principal::management_canister());
-    invalid_tokens.push(token);
-    let mut token = registration();
-    token.index_id = Some(token.ledger_id);
+    token.ledger_id = Principal::management_canister();
     invalid_tokens.push(token);
     let mut token = registration();
     token.ledger_id = state().ledger_canister_id();
@@ -297,12 +292,11 @@ fn should_decode_pre_spl_upgrade_arguments_with_an_empty_registry() {
 }
 
 #[test]
-fn should_list_distinct_mints_in_order_and_allow_an_omitted_index() {
+fn should_list_distinct_mints_in_order() {
     let first = registration();
     let mut second = registration();
     second.mint = Address::from([2; 32]).to_string();
     second.ledger_id = Principal::from_slice(&[44, 1]);
-    second.index_id = None;
     second.deposit_fee = 0;
     let mut state = state();
     state
@@ -322,13 +316,6 @@ fn should_list_distinct_mints_in_order_and_allow_an_omitted_index() {
             .map(|token| Address::from(token.mint.clone()))
             .collect::<Vec<_>>(),
         expected
-    );
-    assert_eq!(
-        info.iter()
-            .find(|token| token.ledger_id == second.ledger_id)
-            .unwrap()
-            .index_id,
-        None
     );
 }
 
@@ -358,23 +345,37 @@ fn should_validate_stored_token_settings_without_upgrade_arguments() {
     valid.upgrade(add(registration())).unwrap();
     valid.validate().unwrap();
 
-    let invalid_settings: Vec<fn(&mut SupportedSplToken)> = vec![
-        |token| token.token_program = Address::default(),
-        |token| token.ledger_id = Principal::anonymous(),
-        |token| token.index_id = Some(Principal::management_canister()),
-        |token| token.symbol.clear(),
-        |token| token.symbol = "é".into(),
-        |token| token.symbol = "x".repeat(MAX_SYMBOL_BYTES + 1),
-        |token| token.minimum_deposit_amount = 0,
-        |token| token.deposit_fee = u64::MAX,
-        |token| token.index_id = Some(token.ledger_id),
+    type Invalidate = fn(&mut SupportedSplToken);
+    let invalid_settings: [(&str, Invalidate); 8] = [
+        ("token program is not classic SPL", |token| {
+            token.token_program = Address::default()
+        }),
+        ("ledger ID is anonymous", |token| {
+            token.ledger_id = Principal::anonymous()
+        }),
+        ("ledger ID is the management canister", |token| {
+            token.ledger_id = Principal::management_canister()
+        }),
+        ("symbol is empty", |token| token.symbol.clear()),
+        ("symbol contains non-ASCII characters", |token| {
+            token.symbol = "é".into()
+        }),
+        ("symbol exceeds the maximum length", |token| {
+            token.symbol = "x".repeat(MAX_SYMBOL_BYTES + 1)
+        }),
+        ("minimum net deposit is zero", |token| {
+            token.minimum_deposit_amount = 0
+        }),
+        ("minimum net deposit plus fee overflows u64", |token| {
+            token.deposit_fee = u64::MAX
+        }),
     ];
-    for (case, invalidate) in invalid_settings.into_iter().enumerate() {
+    for (case, invalidate) in invalid_settings {
         let mut state = valid.clone();
         invalidate(state.supported_spl_tokens.values_mut().next().unwrap());
         assert!(
             matches!(state.validate(), Err(InvalidStateError::InvalidSplToken(_))),
-            "invalid stored token settings accepted in case {case}"
+            "invalid stored token settings accepted: {case}"
         );
     }
 }
@@ -386,7 +387,6 @@ fn should_validate_stored_registry_canister_id_collisions() {
     let mut second = registration();
     second.mint = Address::new_from_array([7; 32]).to_string();
     second.ledger_id = Principal::from_slice(&[44, 1]);
-    second.index_id = None;
     state
         .upgrade(UpgradeArgs {
             add_spl_tokens: Some(vec![first.clone(), second.clone()]),
@@ -396,7 +396,6 @@ fn should_validate_stored_registry_canister_id_collisions() {
 
     for conflicting_id in [
         first.ledger_id,
-        first.index_id.unwrap(),
         state.ledger_canister_id(),
         state.sol_rpc_canister_id(),
     ] {
@@ -441,11 +440,14 @@ fn should_reject_invalid_deposit_settings_after_applying_upgrade_arguments() {
 #[test]
 fn should_reject_registrations_with_shared_canister_ids() {
     let first = registration();
-    for conflicting_id in [first.ledger_id, first.index_id.unwrap()] {
+    for conflicting_id in [
+        first.ledger_id,
+        state().ledger_canister_id(),
+        state().sol_rpc_canister_id(),
+    ] {
         let mut second = registration();
         second.mint = Address::from([2; 32]).to_string();
         second.ledger_id = conflicting_id;
-        second.index_id = None;
         let mut state = state();
         assert!(matches!(
             state.upgrade(UpgradeArgs {

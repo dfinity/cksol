@@ -721,7 +721,6 @@ type SplTokenRegistration = record {
     token_program : text;
     decimals : nat8;
     ledger_id : principal;
-    index_id : opt principal;
     symbol : text;
     minimum_deposit_amount : nat64;
     deposit_fee : nat64;
@@ -740,7 +739,6 @@ type SplTokenInfo = record {
     token_program : Address;
     decimals : nat8;
     ledger_id : principal;
-    index_id : opt principal;
     symbol : text;
     minimum_deposit_amount : nat64;
     deposit_fee : nat64;
