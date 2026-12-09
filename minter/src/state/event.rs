@@ -469,7 +469,7 @@ pub enum EventType {
     /// An SPL withdrawal paid more rent than the reserve, so SPL withdrawals are halted.
     /// The minter decides the halt when it settles the transaction; a replay does not
     /// decide it again.
-    #[n(36)]
+    #[n(35)]
     HaltedSplWithdrawals {
         /// The signature of the transaction that paid the rent.
         #[cbor(n(0), with = "cbor::signature")]

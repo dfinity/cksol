@@ -3552,7 +3552,7 @@ mod settlement {
                     rent_spent: 2,
                     rent_reserve: 1,
                 },
-                36,
+                35,
             ),
         ] {
             let encoded = minicbor::to_vec(payload).unwrap();
