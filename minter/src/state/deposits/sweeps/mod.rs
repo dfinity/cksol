@@ -1,5 +1,6 @@
 use crate::{
     constants::{FEE_PER_SIGNATURE, RENT_EXEMPTION_THRESHOLD},
+    queue_cursor::KeyRange,
     state::{
         DepositOrigin, QueuedDeposit,
         event::{CreditedDeposit, VersionedMessage},
@@ -14,7 +15,7 @@ use solana_signature::Signature;
 use solana_system_interface::instruction;
 use solana_transaction::{Instruction, Message, versioned::VersionedTransaction};
 use solana_transaction_status_client_types::UiTransactionStatusMeta;
-use std::{cmp::Reverse, collections::BTreeMap};
+use std::{cmp::Reverse, collections::BTreeMap, ops::Bound};
 use thiserror::Error;
 
 #[cfg(test)]
@@ -28,6 +29,23 @@ mod tests;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sweeps {
     by_signature: BTreeMap<Signature, Sweep>,
+}
+
+impl KeyRange<Signature, Sweep> for Sweeps {
+    fn range<'a>(
+        &'a self,
+        bounds: (Bound<Signature>, Bound<Signature>),
+    ) -> impl DoubleEndedIterator<Item = (&'a Signature, &'a Sweep)>
+    where
+        Signature: 'a,
+        Sweep: 'a,
+    {
+        self.by_signature.range(bounds)
+    }
+
+    fn len(&self) -> usize {
+        Sweeps::len(self)
+    }
 }
 
 impl Sweeps {
