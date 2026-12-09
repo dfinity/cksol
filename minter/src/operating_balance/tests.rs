@@ -13,7 +13,7 @@ use ic_canister_runtime::IcError;
 use ic_stable_structures::Storable;
 use std::borrow::Cow;
 
-const TARGET: u64 = 1_000_000;
+const TARGET: u64 = 1_100_000;
 
 fn configure(config: OperatingRefillConfig) {
     record_event(
@@ -494,21 +494,12 @@ async fn should_check_default_funding_without_burning_an_empty_account() {
 }
 
 #[tokio::test]
-async fn should_allow_refills_below_one_solana_signature_fee() {
-    // Exercise both the funding cap and a configured target below 5,000 lamports.
-    for small_target in [false, true] {
+async fn should_burn_the_full_top_up_balance_even_below_the_ledger_fee() {
+    // The ledger allows a full-balance burn even below its normal burn minimum.
+    for amount in [1u64, 499, 4_999] {
         setup();
-        let amount = if small_target { 4_000 } else { 4_999 };
-        if small_target {
-            configure(OperatingRefillConfig {
-                enabled: true,
-                low_water_mark: 1_000,
-                target: amount,
-            });
-        }
-        let available = if small_target { TARGET } else { amount };
         let runtime = runtime()
-            .add_stub_response(Nat::from(available))
+            .add_stub_response(Nat::from(amount))
             .add_stub_response(Ok::<Nat, TransferError>(42u8.into()));
         refill_operating_balance(runtime.clone()).await;
         assert_eq!(runtime.sent_update_calls().len(), 2);

@@ -264,7 +264,7 @@ The initialization and upgrade code enforces these constraints. An upgrade that 
 3. **Token program**: only the classic SPL Token program is accepted.
 4. **Symbol**: 1 to 20 printable ASCII bytes, with no leading or trailing spaces. Interior spaces are allowed; control characters are rejected.
 5. **Ledger IDs**: not the anonymous or management principal, and not already in use by another token, the ckSOL ledger or the SOL RPC canister.
-6. **Refill settings**: when enabled, `0 < low_water_mark < target`.
+6. **Refill settings**: when enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports. This minimum gap avoids burns below the ledger minimum; a smaller top-up balance can still be burned in full.
 
 `withdrawal_fee_token` has no constraint; zero is allowed.
 
@@ -356,7 +356,7 @@ New upgrade fields follow existing indices 0–7:
 
 `SplTokenUpdate` identifies the mint at index 0. Its optional settings are 1: `minimum_deposit_amount`, 2: `deposit_fee`, 3: `deposits_paused`, and 4: `withdrawal_fee_token`. Each setting is optional: amount settings use `opt nat64`, and the pause uses `opt bool`.
 
-`OperatingRefillConfig` uses 0: `enabled` (`bool`), 1: `low_water_mark` (`nat64`), and 2: `target` (`nat64`). When enabled, `0 < low_water_mark < target` is required. Omitted upgrade fields preserve their values. These indices are distinct from Candid's field-name hashes. Payload types and codecs are defined in `minter/src/state/event.rs` and `libs/types-internal/src/lib.rs`.
+`OperatingRefillConfig` uses 0: `enabled` (`bool`), 1: `low_water_mark` (`nat64`), and 2: `target` (`nat64`). When enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports are required. Omitted upgrade fields preserve their values. These indices are distinct from Candid's field-name hashes. Payload types and codecs are defined in `minter/src/state/event.rs` and `libs/types-internal/src/lib.rs`.
 
 ### 3.6. API
 

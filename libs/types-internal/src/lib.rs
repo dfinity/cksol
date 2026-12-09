@@ -220,6 +220,7 @@ pub struct OperatingRefillConfig {
     #[cfg_attr(feature = "event", n(1))]
     pub low_water_mark: u64,
     /// Desired operating balance in lamports after a refill.
+    /// When enabled, must exceed `low_water_mark` by at least 1,000,000 lamports.
     #[cfg_attr(feature = "event", n(2))]
     pub target: u64,
 }

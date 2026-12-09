@@ -14,7 +14,7 @@ fn config() -> OperatingRefillConfig {
     OperatingRefillConfig {
         enabled: true,
         low_water_mark: 100,
-        target: 1_000,
+        target: 1_000_100,
     }
 }
 
@@ -42,7 +42,13 @@ fn should_default_to_enabled_and_preserve_omitted_configuration() {
 
 #[test]
 fn should_reject_invalid_enabled_refill_configuration() {
-    for (low_water_mark, target) in [(0, 100), (100, 100), (101, 100)] {
+    for (low_water_mark, target) in [
+        (0, 1_000_000),
+        (100, 100),
+        (101, 100),
+        (100, 400),
+        (100, 1_000_099),
+    ] {
         let mut state = State::try_from(valid_init_args()).unwrap();
         assert_eq!(
             state.upgrade(UpgradeArgs {
@@ -59,10 +65,29 @@ fn should_reject_invalid_enabled_refill_configuration() {
 }
 
 #[test]
+fn should_accept_the_minimum_refill_gap_without_overflow() {
+    for (low_water_mark, target) in [(100, 1_000_100), (u64::MAX - 1_000_000, u64::MAX)] {
+        let mut state = State::try_from(valid_init_args()).unwrap();
+        let config = OperatingRefillConfig {
+            enabled: true,
+            low_water_mark,
+            target,
+        };
+        state
+            .upgrade(UpgradeArgs {
+                operating_balance_refill: Some(config),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(state.operating_balance().config(), config);
+    }
+}
+
+#[test]
 fn should_credit_only_completed_burns_and_keep_ids_after_failure() {
     let mut funds = OperatingBalance::default();
     funds.set_config(config());
-    assert_eq!(funds.refill_amount(), 1_000);
+    assert_eq!(funds.refill_amount(), 1_000_100);
     funds.request_refill(0, 40, 10);
     assert_eq!(funds.balance(), 0);
     assert_eq!(funds.refill_amount(), 0);
@@ -72,7 +97,7 @@ fn should_credit_only_completed_burns_and_keep_ids_after_failure() {
     funds.request_refill(1, 60, 20);
     funds.complete_refill(1);
     assert_eq!(funds.balance(), 60);
-    assert_eq!(funds.refill_amount(), 940);
+    assert_eq!(funds.refill_amount(), 1_000_040);
     assert_eq!(funds.completed_refills(), 1);
     assert_eq!(funds.failed_refills(), 1);
     funds.request_refill(2, 40, 30);
@@ -303,5 +328,5 @@ fn should_reject_a_request_for_a_zero_amount() {
 fn should_reject_a_request_above_the_refill_amount() {
     let mut funds = OperatingBalance::default();
     funds.set_config(config());
-    funds.request_refill(0, 1_001, 10);
+    funds.request_refill(0, 1_000_101, 10);
 }

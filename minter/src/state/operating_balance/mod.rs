@@ -4,6 +4,9 @@ use cksol_types_internal::OperatingRefillConfig;
 #[cfg(test)]
 mod tests;
 
+// Reject refill configurations that could repeatedly trigger BadBurn.
+const MIN_REFILL_GAP_LAMPORTS: u64 = 1_000_000;
+
 /// Burn terms that survive retries and upgrades. Quarantine retains the entire intent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PendingOperatingRefill {
@@ -71,8 +74,12 @@ impl OperatingBalance {
     }
 
     pub(super) fn validate(&self) -> Result<(), InvalidStateError> {
+        let refill_gap = self
+            .config
+            .target
+            .saturating_sub(self.config.low_water_mark);
         if self.config.enabled
-            && (self.config.low_water_mark == 0 || self.config.low_water_mark >= self.config.target)
+            && (self.config.low_water_mark == 0 || refill_gap < MIN_REFILL_GAP_LAMPORTS)
         {
             return Err(InvalidStateError::InvalidOperatingRefillConfig);
         }
