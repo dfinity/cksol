@@ -10,11 +10,13 @@ use crate::{
         event::{Event, EventType, TransactionPurpose},
         mutate_state, read_state, reset_state,
     },
-    storage::{FailedMintReason, failed_mint_attempt_count, reset_events, with_event_iter},
+    storage::{
+        FailedMintReason, MintQueue, failed_mint_attempt_count, reset_events, with_event_iter,
+    },
     test_fixtures::{
-        BLOCK_INDEX, DEFAULT_BLOCK_HEIGHT, EventsAssert, account, flow::deposit::DepositFlow,
-        init_balance_to, init_state, replayed_recorded_log, runtime::TestCanisterRuntime,
-        schnorr_master_key, signature,
+        BLOCK_INDEX, DEFAULT_BLOCK_HEIGHT, EventsAssert, account, assert_mint_failure_metrics,
+        flow::deposit::DepositFlow, init_balance_to, init_state, replayed_recorded_log,
+        runtime::TestCanisterRuntime, schnorr_master_key, signature,
     },
 };
 use candid::{Nat, Principal};
@@ -206,7 +208,11 @@ fn assert_replay() {
 
 fn assert_no_sol_mint_metrics() {
     for reason in FailedMintReason::ALL {
-        assert_eq!(failed_mint_attempt_count(reason), 0, "{reason:?}");
+        assert_eq!(
+            failed_mint_attempt_count(MintQueue::Sol, reason),
+            0,
+            "{reason:?}"
+        );
     }
 }
 
@@ -307,6 +313,7 @@ async fn should_mint_the_net_amount_on_the_token_ledger_and_release_the_pair() {
     });
     assert_eq!(runtime.set_timer_call_count(), 0);
     assert_no_sol_mint_metrics();
+    assert_mint_failure_metrics(&Default::default());
     assert_replay();
 
     // The released pair accepts a new deposit.
@@ -347,32 +354,48 @@ async fn should_record_a_duplicate_reply_as_minted() {
             None
         );
     });
+    assert_mint_failure_metrics(&Default::default());
     assert_replay();
 }
 
 #[tokio::test]
 async fn should_retry_a_transient_failure_with_exactly_the_same_arguments() {
     type AddFailure = fn(TestCanisterRuntime) -> TestCanisterRuntime;
-    let transient_failures: [(&str, AddFailure); 4] = [
-        ("the ledger is temporarily unavailable", |runtime| {
-            runtime.add_stub_response::<MintResult>(Err(TransferError::TemporarilyUnavailable))
-        }),
-        ("the ledger returns a generic error", |runtime| {
-            runtime.add_stub_response::<MintResult>(Err(TransferError::GenericError {
-                error_code: Nat::from(42_u8),
-                message: "out of luck".to_string(),
-            }))
-        }),
-        ("the minter clock is ahead of the ledger", |runtime| {
-            runtime.add_stub_response::<MintResult>(Err(TransferError::CreatedInFuture {
-                ledger_time: 0,
-            }))
-        }),
-        ("the call to the ledger fails", |runtime| {
-            runtime.add_stub_error(IcError::CallPerformFailed)
-        }),
+    let transient_failures: [(&str, AddFailure, FailedMintReason); 4] = [
+        (
+            "the ledger is temporarily unavailable",
+            |runtime| {
+                runtime.add_stub_response::<MintResult>(Err(TransferError::TemporarilyUnavailable))
+            },
+            FailedMintReason::LedgerError,
+        ),
+        (
+            "the ledger returns a generic error",
+            |runtime| {
+                runtime.add_stub_response::<MintResult>(Err(TransferError::GenericError {
+                    error_code: Nat::from(42_u8),
+                    message: "out of luck".into(),
+                }))
+            },
+            FailedMintReason::LedgerError,
+        ),
+        (
+            "the minter clock is ahead of the ledger",
+            |runtime| {
+                runtime.add_stub_response::<MintResult>(Err(TransferError::CreatedInFuture {
+                    ledger_time: 0,
+                }))
+            },
+            FailedMintReason::CreatedInFuture,
+        ),
+        (
+            "the call to the ledger fails",
+            |runtime| runtime.add_stub_error(IcError::CallPerformFailed),
+            FailedMintReason::CallError,
+        ),
     ];
-    for (name, add_failure) in transient_failures {
+    let mut expected = std::collections::BTreeMap::new();
+    for (name, add_failure, expected_reason) in transient_failures {
         setup();
         let deposit_id = credit(1, mint_a(), CREDITED_AT_TIME);
         let before = read_state(Clone::clone);
@@ -380,6 +403,10 @@ async fn should_retry_a_transient_failure_with_exactly_the_same_arguments() {
         let failing = add_failure(TestCanisterRuntime::new().with_increasing_time());
 
         process_pending_spl_mints(failing.clone()).await;
+        *expected
+            .entry((MintQueue::Spl, expected_reason))
+            .or_insert(0) += 1;
+        assert_mint_failure_metrics(&expected);
 
         read_state(|state| assert_eq!(state, &before, "{name}"));
         assert_eq!(recorded().len(), events, "{name}");
@@ -388,12 +415,12 @@ async fn should_retry_a_transient_failure_with_exactly_the_same_arguments() {
         let retrying = mint_runtime([Ok(BLOCK_INDEX.into())]);
         process_pending_spl_mints(retrying.clone()).await;
 
-        let expected = vec![(
+        let expected_transfers = vec![(
             ledger_of(mint_a()),
             expected_transfer_arg(deposit_id, 1, CREDITED_AT_TIME),
         )];
-        assert_eq!(transfers_sent_by(&failing), expected, "{name}");
-        assert_eq!(transfers_sent_by(&retrying), expected, "{name}");
+        assert_eq!(transfers_sent_by(&failing), expected_transfers, "{name}");
+        assert_eq!(transfers_sent_by(&retrying), expected_transfers, "{name}");
         read_state(|state| {
             assert!(
                 state.spl_deposits().minted().contains_key(&deposit_id),
@@ -401,6 +428,7 @@ async fn should_retry_a_transient_failure_with_exactly_the_same_arguments() {
             )
         });
         assert_no_sol_mint_metrics();
+        assert_mint_failure_metrics(&expected);
         assert_replay();
     }
 }
@@ -412,6 +440,7 @@ async fn should_quarantine_a_mint_that_cannot_be_retried_safely_and_keep_the_pai
         runtime: TestCanisterRuntime,
         expected_ledger_calls: usize,
         traps: bool,
+        expected_reason: FailedMintReason,
     }
     let stale_now = CREDITED_AT_TIME + LEDGER_DEDUPLICATION_WINDOW.as_nanos() as u64 + 1;
     let cases = [
@@ -420,12 +449,14 @@ async fn should_quarantine_a_mint_that_cannot_be_retried_safely_and_keep_the_pai
             runtime: TestCanisterRuntime::new().add_times([stale_now; 3]),
             expected_ledger_calls: 0,
             traps: false,
+            expected_reason: FailedMintReason::Expired,
         },
         Case {
             name: "the ledger rejects the mint as too old",
             runtime: mint_runtime([Err(TransferError::TooOld)]),
             expected_ledger_calls: 1,
             traps: false,
+            expected_reason: FailedMintReason::Expired,
         },
         Case {
             name: "the ledger rejects the fee of the mint",
@@ -434,6 +465,7 @@ async fn should_quarantine_a_mint_that_cannot_be_retried_safely_and_keep_the_pai
             })]),
             expected_ledger_calls: 1,
             traps: false,
+            expected_reason: FailedMintReason::Rejected,
         },
         Case {
             name: "the ledger takes the mint for a burn below the minimum",
@@ -442,6 +474,7 @@ async fn should_quarantine_a_mint_that_cannot_be_retried_safely_and_keep_the_pai
             })]),
             expected_ledger_calls: 1,
             traps: false,
+            expected_reason: FailedMintReason::Rejected,
         },
         Case {
             name: "the ledger reports insufficient funds on the minting account",
@@ -450,19 +483,23 @@ async fn should_quarantine_a_mint_that_cannot_be_retried_safely_and_keep_the_pai
             })]),
             expected_ledger_calls: 1,
             traps: false,
+            expected_reason: FailedMintReason::Rejected,
         },
         Case {
             name: "the callback traps after the ledger minted",
             runtime: mint_runtime([Ok(Nat::from(u128::MAX))]),
             expected_ledger_calls: 1,
             traps: true,
+            expected_reason: FailedMintReason::UnknownOutcome,
         },
     ];
+    let mut expected = std::collections::BTreeMap::new();
     for Case {
         name,
         runtime,
         expected_ledger_calls,
         traps,
+        expected_reason,
     } in cases
     {
         setup();
@@ -506,6 +543,10 @@ async fn should_quarantine_a_mint_that_cannot_be_retried_safely_and_keep_the_pai
             );
         });
         assert_eq!(runtime.set_timer_call_count(), 0, "{name}");
+        *expected
+            .entry((MintQueue::Spl, expected_reason))
+            .or_insert(0) += 1;
+        assert_mint_failure_metrics(&expected);
         assert_no_sol_mint_metrics();
         if !traps {
             assert_replay();
@@ -680,11 +721,21 @@ async fn should_mint_sol_and_spl_with_separate_guards_and_cursors() {
     process_pending_spl_mints(spl_again.clone()).await;
     let (_, arg) = transfers_sent_by(&spl_again).remove(0);
     assert_eq!(arg.to, account(COUNT));
-    // Only the SOL failures reach the ckSOL metric.
+    // Each queue counts its own failures, including the second SPL round.
     assert_eq!(
-        failed_mint_attempt_count(FailedMintReason::LedgerError),
+        failed_mint_attempt_count(MintQueue::Sol, FailedMintReason::LedgerError),
         MAX_PENDING_MINTS_PER_ROUND as u64
     );
+    assert_mint_failure_metrics(&std::collections::BTreeMap::from([
+        (
+            (MintQueue::Sol, FailedMintReason::LedgerError),
+            MAX_PENDING_MINTS_PER_ROUND as u64,
+        ),
+        (
+            (MintQueue::Spl, FailedMintReason::LedgerError),
+            (2 * MAX_PENDING_MINTS_PER_ROUND - 1) as u64,
+        ),
+    ]));
 }
 
 #[tokio::test]

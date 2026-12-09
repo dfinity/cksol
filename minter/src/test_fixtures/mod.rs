@@ -10,7 +10,7 @@ use crate::{
         event::{Event, EventType, VersionedMessage},
         init_once_state, mutate_state,
     },
-    storage::with_event_iter,
+    storage::{FailedMintReason, MintQueue, with_event_iter},
     utils::timed_sized_map::Timestamp,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -1996,3 +1996,36 @@ pub fn spl_token_account_info(
 }
 
 pub mod spl_sweep;
+
+/// Check the metric contract independently of the production queue and reason lists.
+pub(crate) fn assert_mint_failure_metrics(
+    expected: &std::collections::BTreeMap<(MintQueue, FailedMintReason), u64>,
+) {
+    let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
+    crate::metrics::encode_failed_mint_metrics(&mut encoder).unwrap();
+    let metrics = String::from_utf8(encoder.into_inner()).unwrap();
+    for (queue, label) in [(MintQueue::Sol, "sol"), (MintQueue::Spl, "spl")] {
+        for (reason, reason_label) in [
+            (FailedMintReason::Expired, "expired"),
+            (FailedMintReason::Rejected, "rejected"),
+            (FailedMintReason::LedgerError, "ledger_error"),
+            (FailedMintReason::CreatedInFuture, "created_in_future"),
+            (FailedMintReason::CallError, "call_error"),
+            (FailedMintReason::UnknownOutcome, "unknown_outcome"),
+        ] {
+            let count = expected.get(&(queue, reason)).copied().unwrap_or(0);
+            assert_eq!(
+                crate::storage::failed_mint_attempt_count(queue, reason),
+                count,
+                "{queue:?}/{reason:?}"
+            );
+            let expected_line = format!(
+                "failed_mint_attempts{{queue=\"{label}\",reason=\"{reason_label}\"}} {count} 0"
+            );
+            assert!(
+                metrics.lines().any(|line| line == expected_line),
+                "missing {expected_line} in {metrics}"
+            );
+        }
+    }
+}
