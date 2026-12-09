@@ -19,9 +19,7 @@ pub type LedgerMintIndex = u64;
 pub type LedgerBurnIndex = u64;
 
 /// Arguments for a request to the `get_deposit_address` ckSOL minter endpoint.
-/// The result is the derived Solana owner address shared by SOL and supported SPL
-/// deposits. SPL senders use a token transfer to this owner, whose associated token
-/// account is derived for the mint.
+/// The result is the derived Solana owner address used for SOL deposits.
 #[derive(Clone, Eq, PartialEq, Debug, Default, CandidType, Deserialize, Serialize)]
 pub struct GetDepositAddressArgs {
     /// The principal to deposit funds to.
