@@ -282,6 +282,15 @@ Operators fund the ckSOL top-up account returned by `get_operating_balance`, the
 
 Refills default to enabled, a low-water mark of 10,000,000 lamports and a target of 100,000,000. A new refill starts below the low-water mark and is capped by available top-up ckSOL. Its intent is recorded before the ledger call. Retries keep the same amount, memo and timestamp. Definitive first-attempt failures clear it; uncertain outcomes that cannot be retried safely are quarantined. Disabling refills does not discard a pending intent.
 
+**Quarantined refill recovery**
+
+1. When `operating_refill_quarantined` is non-zero, read the pending refill's `refill_id`, `amount` and `created_at_time`.
+2. Check the ckSOL ledger history, including archived blocks. Look for a burn from the minter's `0xbeef` top-up subaccount. Match the memo `OperatingRefill { refill_id }`, amount and creation time.
+3. Confirm whether the burn succeeded. If the result is still unknown, keep the refill quarantined.
+4. Prepare a corrective upgrade with recovery code. A configuration change alone cannot resolve the refill.
+5. If the burn succeeded, complete the refill with its ledger block index. Credit the operating balance exactly once. If the burn did not happen, fail the refill without crediting the operating balance.
+6. Apply the upgrade and check that the pending refill is cleared. Until it is cleared, all new refills are blocked. SPL sweeps can only use the remaining operating balance and stop when it is too low.
+
 SPL withdrawal fee surplus credits operating funds after the actual transaction fee and excess rent. A cost above the service fee debits operating funds; any uncovered amount becomes an operating shortfall. Later operating credits repair that shortfall first. This does not remove the main-balance settlement limit in section 3.2.4.
 
 ### 3.5. Events and Upgrades
