@@ -1,5 +1,5 @@
 use crate::{
-    constants::LEDGER_DEDUPLICATION_WINDOW,
+    constants::{LEDGER_DEDUPLICATION_WINDOW, MIN_OPERATING_REFILL_LAMPORTS},
     guard::TimerGuard,
     runtime::CanisterRuntime,
     state::{
@@ -92,7 +92,8 @@ pub async fn refill_operating_balance<R: CanisterRuntime>(runtime: R) {
     });
     // Re-evaluate after the await; upgrade settings and spendable funds may have changed.
     let amount = read_state(|s| s.operating_balance().refill_amount()).min(balance);
-    if amount == 0 {
+    // A donation can arrive before the burn, so do not rely on emptying the account.
+    if amount < MIN_OPERATING_REFILL_LAMPORTS {
         return;
     }
     let refill_id = read_state(|s| s.operating_balance().next_refill_id());

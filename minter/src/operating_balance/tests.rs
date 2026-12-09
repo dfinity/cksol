@@ -108,7 +108,7 @@ async fn should_do_nothing_when_refills_are_explicitly_disabled() {
 #[tokio::test]
 async fn should_burn_up_to_the_target_or_the_available_top_up() {
     for (available, burned) in [
-        (TARGET / 2, TARGET / 2),
+        (1_000_000, 1_000_000),
         (TARGET, TARGET),
         (TARGET * 2, TARGET),
     ] {
@@ -479,7 +479,7 @@ async fn should_not_start_a_burn_for_a_balance_that_cannot_fit_u64() {
 async fn should_expose_low_funding_and_unknown_burn_metrics() {
     setup();
     let runtime = runtime()
-        .add_stub_response(Nat::from(TARGET / 2))
+        .add_stub_response(Nat::from(1_000_000u64))
         .add_stub_error(IcError::CallPerformFailed);
     refill_operating_balance(runtime).await;
     let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
@@ -531,24 +531,112 @@ async fn should_check_default_funding_without_burning_an_empty_account() {
 }
 
 #[tokio::test]
-async fn should_burn_the_full_top_up_balance_even_below_the_ledger_fee() {
-    // The ledger allows a full-balance burn even below its normal burn minimum.
-    for amount in [1u64, 499, 4_999] {
+async fn should_defer_top_ups_below_one_million_lamports_without_recording_an_intent() {
+    for available in [1u64, 499, 999_999] {
         setup();
-        let runtime = runtime()
-            .add_stub_response(Nat::from(amount))
-            .add_stub_response(Ok::<Nat, TransferError>(42u8.into()));
+        let before = read_state(Clone::clone);
+        let events_before = with_event_iter(|events| events.collect::<Vec<_>>());
+        let runtime = runtime().add_stub_response(Nat::from(available));
         refill_operating_balance(runtime.clone()).await;
-        assert_eq!(runtime.sent_update_calls().len(), 2);
+        let calls = runtime.sent_update_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].method, "icrc1_balance_of");
+        read_state(|state| assert_eq!(state, &before));
         assert_eq!(
-            runtime.sent_update_calls()[1]
-                .single_arg::<TransferArg>()
-                .amount,
-            Nat::from(amount)
+            with_event_iter(|events| events.collect::<Vec<_>>()),
+            events_before
         );
-        assert_eq!(read_state(|s| s.operating_balance().balance()), amount);
-        assert!(read_state(|s| s.operating_balance().pending()).is_none());
+        assert_eq!(
+            top_up_balance_read().map(|read| read.balance),
+            Some(available)
+        );
     }
+}
+
+#[tokio::test]
+async fn should_not_quarantine_when_a_donation_arrives_after_a_small_balance_read() {
+    setup();
+    let initial_balance = 1u64;
+    let events_before = with_event_iter(|events| events.collect::<Vec<_>>());
+    let first = runtime()
+        .add_stub_response(Nat::from(initial_balance))
+        // A stale full-balance burn would be rejected after the donation.
+        .add_stub_response(Err::<Nat, TransferError>(TransferError::BadBurn {
+            min_burn_amount: Nat::from(500u64),
+        }));
+    let mut work = Box::pin(refill_operating_balance(first.clone()));
+    assert!(futures::poll!(work.as_mut()).is_pending()); // Waiting for the captured balance.
+
+    // Funding arrives while the 1-lamport balance reply is in flight.
+    // The first timer still sees 1; the next timer reads the accumulated donations.
+    let donation = 999_999u64;
+    let funded_balance = initial_balance + donation;
+    work.await;
+    assert_eq!(first.sent_update_calls().len(), 1);
+    assert!(read_state(|state| state.operating_balance().pending()).is_none());
+    assert_eq!(
+        read_state(|state| state.operating_balance().next_refill_id()),
+        0
+    );
+    assert_eq!(read_state(|state| state.operating_balance().balance()), 0);
+    assert_eq!(
+        with_event_iter(|events| events.collect::<Vec<_>>()),
+        events_before
+    );
+
+    let next = runtime()
+        .add_stub_response(Nat::from(funded_balance))
+        .add_stub_response(Ok::<Nat, TransferError>(42u8.into()));
+    refill_operating_balance(next.clone()).await;
+    assert_eq!(next.sent_update_calls().len(), 2);
+    assert_eq!(
+        next.sent_update_calls()[1]
+            .single_arg::<TransferArg>()
+            .amount,
+        Nat::from(1_000_000u64)
+    );
+    assert_eq!(
+        read_state(|state| state.operating_balance().balance()),
+        1_000_000
+    );
+    assert_eq!(
+        read_state(|state| state.operating_balance().next_refill_id()),
+        1
+    );
+    assert!(read_state(|state| state.operating_balance().pending()).is_none());
+    assert_eq!(errors(OperatingRefillErrorReason::Rejected), 0);
+    let expected = replay();
+    read_state(|state| assert_eq!(state, &expected));
+}
+
+#[tokio::test]
+async fn should_retry_an_existing_burn_below_the_new_refill_minimum() {
+    setup();
+    record_event(
+        &runtime(),
+        EventType::RequestedOperatingRefill {
+            refill_id: 0,
+            amount: 500,
+            created_at_time: 1_000,
+        },
+    );
+    let runtime =
+        runtime().add_stub_response(Err::<Nat, TransferError>(TransferError::Duplicate {
+            duplicate_of: 42u8.into(),
+        }));
+    refill_operating_balance(runtime.clone()).await;
+    let calls = runtime.sent_update_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].method, "icrc1_transfer");
+    let args = calls[0].single_arg::<TransferArg>();
+    assert_eq!(args.amount, Nat::from(500u64));
+    assert_eq!(args.created_at_time, Some(1_000));
+    assert_eq!(
+        args.memo,
+        Some(Memo::from(BurnMemo::OperatingRefill { refill_id: 0 }).into())
+    );
+    assert_eq!(read_state(|state| state.operating_balance().balance()), 500);
+    assert!(read_state(|state| state.operating_balance().pending()).is_none());
 }
 
 #[tokio::test]

@@ -264,7 +264,7 @@ The initialization and upgrade code enforces these constraints. An upgrade that 
 3. **Token program**: only the classic SPL Token program is accepted.
 4. **Symbol**: 1 to 20 printable ASCII bytes, with no leading or trailing spaces. Interior spaces are allowed; control characters are rejected.
 5. **Ledger IDs**: not the anonymous or management principal, and not already in use by another token, the ckSOL ledger or the SOL RPC canister.
-6. **Refill settings**: when enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports. This minimum gap avoids burns below the ledger minimum; a smaller top-up balance can still be burned in full.
+6. **Refill settings**: when enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports. The same 1,000,000-lamport minimum applies to new refill burns. Smaller top-up balances wait for more donations.
 
 `withdrawal_fee_token` has no constraint; zero is allowed.
 
@@ -280,7 +280,7 @@ The minter's main SOL account pays for deposit sweeps. An operating-balance coun
 
 Operators fund the ckSOL top-up account returned by `get_operating_balance`, the minter's `0xbeef` subaccount. Automatic refill burns from that account, reducing the amount of ckSOL that must be backed while leaving SOL at the main address. The operating balance is credited only after the burn succeeds or is deduplicated.
 
-Refills default to enabled, a low-water mark of 10,000,000 lamports and a target of 100,000,000. A new refill starts below the low-water mark and is capped by available top-up ckSOL. Its intent is recorded before the ledger call. Retries keep the same amount, memo and timestamp. Definitive ledger rejections and uncertain outcomes that cannot be retried safely are quarantined. Disabling refills does not discard a pending intent.
+Refills default to enabled, a low-water mark of 10,000,000 lamports and a target of 100,000,000. A new refill starts below the low-water mark and is capped by available top-up ckSOL. A new burn must be at least 1,000,000 lamports, using the same minimum as the configuration gap. Smaller balances wait for more donations. This minimum must stay at least as large as the ckSOL ledger transfer fee, so a burn does not depend on emptying the account before another donation arrives. Its intent is recorded before the ledger call. Retries keep the same amount, memo and timestamp. Definitive ledger rejections and uncertain outcomes that cannot be retried safely are quarantined. Disabling refills does not discard a pending intent.
 
 **Quarantined refill recovery**
 
