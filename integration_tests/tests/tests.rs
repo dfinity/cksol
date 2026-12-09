@@ -1775,17 +1775,23 @@ mod metrics_tests {
             .assert_contains_metric_matching(
                 r#"failed_credit_attempts\{queue="sol",reason="mismatch"\} 0 \d+"#,
             )
-            .assert_contains_metric_matching(r#"failed_mint_attempts\{reason="expired"\} 0 \d+"#)
-            .assert_contains_metric_matching(r#"failed_mint_attempts\{reason="rejected"\} 0 \d+"#)
             .assert_contains_metric_matching(
-                r#"failed_mint_attempts\{reason="ledger_error"\} 0 \d+"#,
+                r#"failed_mint_attempts\{queue="sol",reason="expired"\} 0 \d+"#,
             )
             .assert_contains_metric_matching(
-                r#"failed_mint_attempts\{reason="created_in_future"\} 0 \d+"#,
+                r#"failed_mint_attempts\{queue="sol",reason="rejected"\} 0 \d+"#,
             )
-            .assert_contains_metric_matching(r#"failed_mint_attempts\{reason="call_error"\} 0 \d+"#)
             .assert_contains_metric_matching(
-                r#"failed_mint_attempts\{reason="unknown_outcome"\} 0 \d+"#,
+                r#"failed_mint_attempts\{queue="sol",reason="ledger_error"\} 0 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"failed_mint_attempts\{queue="sol",reason="created_in_future"\} 0 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"failed_mint_attempts\{queue="sol",reason="call_error"\} 0 \d+"#,
+            )
+            .assert_contains_metric_matching(
+                r#"failed_mint_attempts\{queue="sol",reason="unknown_outcome"\} 0 \d+"#,
             )
             .into()
             .drop()
