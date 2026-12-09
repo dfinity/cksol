@@ -1184,7 +1184,7 @@ mod event_encoding {
                     cksol_burn_block_index: 42.into(),
                     ckspl_burn_block_index: 7.into(),
                 }),
-                25,
+                24,
             ),
             (
                 EventType::FailedSplWithdrawalRequest {
@@ -1192,7 +1192,7 @@ mod event_encoding {
                     to: account(1),
                     reimbursed_amount: 1,
                 },
-                26,
+                25,
             ),
             (
                 EventType::QueuedSplCkSolRefund {
@@ -1202,7 +1202,7 @@ mod event_encoding {
                     amount: 1,
                     created_at_time: 999,
                 },
-                30,
+                29,
             ),
             (
                 EventType::ReimbursedSplCkSol {
@@ -1210,14 +1210,14 @@ mod event_encoding {
                     kind,
                     mint_block_index: 8.into(),
                 },
-                31,
+                30,
             ),
             (
                 EventType::QuarantinedSplCkSolRefund {
                     cksol_burn_block_index: 42.into(),
                     kind,
                 },
-                32,
+                31,
             ),
         ] {
             assert_eq!(tag(payload), expected);
@@ -1799,7 +1799,7 @@ mod transactions {
         .unwrap();
         let mut decoder = minicbor::Decoder::new(&encoded);
         assert_eq!(decoder.array().unwrap(), Some(2));
-        assert_eq!(decoder.u32().unwrap(), 27);
+        assert_eq!(decoder.u32().unwrap(), 26);
         assert_eq!(decoder.array().unwrap(), Some(3));
         assert_eq!(decoder.u64().unwrap(), 42);
 
@@ -2881,27 +2881,27 @@ mod settlement {
                     lamports_spent: 2,
                     rent_spent: 1,
                 },
-                28,
+                27,
             ),
             (
                 EventType::FailedSplWithdrawalTransaction {
                     signature,
                     lamports_spent: 1,
                 },
-                29,
+                28,
             ),
             (
                 EventType::ReimbursedSplWithdrawal {
                     cksol_burn_block_index: 42.into(),
                     mint_block_index: 5.into(),
                 },
-                33,
+                32,
             ),
             (
                 EventType::QuarantinedSplWithdrawalReimbursement {
                     cksol_burn_block_index: 42.into(),
                 },
-                34,
+                33,
             ),
         ] {
             let encoded = minicbor::to_vec(payload).unwrap();

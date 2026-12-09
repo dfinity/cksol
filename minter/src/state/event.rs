@@ -339,11 +339,11 @@ pub enum EventType {
         refill_id: u64,
     },
     /// The token burn succeeded and the withdrawal was accepted for processing.
-    #[n(25)]
+    #[n(24)]
     AcceptedSplWithdrawalRequest(#[n(0)] SplWithdrawalRequest),
     /// The token burn returned an error after the ckSOL fee burn, so no withdrawal is queued.
     /// The refund of the burned ckSOL is recorded by [`EventType::QueuedSplCkSolRefund`].
-    #[n(26)]
+    #[n(25)]
     FailedSplWithdrawalRequest {
         /// The ckSOL fee burn index, also the withdrawal identifier.
         #[cbor(n(0), with = "cbor::id")]
@@ -358,7 +358,7 @@ pub enum EventType {
     /// A durable nonce account and its nonce value were bound to one SPL withdrawal
     /// request, before the transaction is signed. The binding determines the message, as
     /// for [`EventType::CreatedWithdrawalTransaction`].
-    #[n(27)]
+    #[n(26)]
     CreatedSplWithdrawalTransaction {
         /// The ckSOL fee burn index of the withdrawal request served by this transaction.
         #[cbor(n(0), with = "cbor::id")]
@@ -372,7 +372,7 @@ pub enum EventType {
     },
     /// The transaction of an SPL withdrawal succeeded and its validated cost is settled.
     /// The token fee is counted and the unspent part of the reservation is returned.
-    #[n(28)]
+    #[n(27)]
     SucceededSplWithdrawalTransaction {
         /// The signature of the finalized transaction.
         #[cbor(n(0), with = "cbor::signature")]
@@ -386,7 +386,7 @@ pub enum EventType {
     },
     /// The transaction of an SPL withdrawal failed on-chain, so no token moved and no
     /// account was created. The burned tokens are queued for reimbursement.
-    #[n(29)]
+    #[n(28)]
     FailedSplWithdrawalTransaction {
         /// The signature of the failed transaction.
         #[cbor(n(0), with = "cbor::signature")]
@@ -397,7 +397,7 @@ pub enum EventType {
     },
     /// A ckSOL refund of an SPL withdrawal is owed. It is recorded before the ledger call,
     /// in the same message as the outcome that causes it.
-    #[n(30)]
+    #[n(29)]
     QueuedSplCkSolRefund {
         /// The ckSOL fee burn index, also the withdrawal identifier.
         #[cbor(n(0), with = "cbor::id")]
@@ -416,7 +416,7 @@ pub enum EventType {
         created_at_time: u64,
     },
     /// A ckSOL refund of an SPL withdrawal was minted.
-    #[n(31)]
+    #[n(30)]
     ReimbursedSplCkSol {
         /// The ckSOL fee burn index, also the withdrawal identifier.
         #[cbor(n(0), with = "cbor::id")]
@@ -429,7 +429,7 @@ pub enum EventType {
         mint_block_index: LedgerMintIndex,
     },
     /// A ckSOL refund cannot be safely retried and requires manual resolution.
-    #[n(32)]
+    #[n(31)]
     QuarantinedSplCkSolRefund {
         /// The ckSOL fee burn index, also the withdrawal identifier.
         #[cbor(n(0), with = "cbor::id")]
@@ -439,7 +439,7 @@ pub enum EventType {
         kind: SplRefundKind,
     },
     /// The tokens of a failed SPL withdrawal were reminted.
-    #[n(33)]
+    #[n(32)]
     ReimbursedSplWithdrawal {
         /// The ckSOL fee burn index identifying the withdrawal.
         #[cbor(n(0), with = "cbor::id")]
@@ -449,7 +449,7 @@ pub enum EventType {
         mint_block_index: LedgerMintIndex,
     },
     /// A token reimbursement cannot be safely retried and requires manual resolution.
-    #[n(34)]
+    #[n(33)]
     QuarantinedSplWithdrawalReimbursement {
         /// The ckSOL fee burn index identifying the withdrawal.
         #[cbor(n(0), with = "cbor::id")]
