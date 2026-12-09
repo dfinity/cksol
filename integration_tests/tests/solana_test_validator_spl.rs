@@ -203,7 +203,6 @@ async fn register_mint<'a>(
                 token_program: spl_token_interface::id().to_string(),
                 decimals: DECIMALS,
                 ledger_id: ledger.canister_id(),
-                index_id: None,
                 symbol: "ckSPL".to_string(),
                 minimum_deposit_amount: 1_000_000,
                 deposit_fee: DEPOSIT_FEE,

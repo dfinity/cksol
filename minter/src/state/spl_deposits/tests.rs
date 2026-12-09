@@ -188,7 +188,6 @@ fn should_replay_captured_terms_without_changing_sol_or_operating_state() {
                 token_program: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA".into(),
                 decimals: 6,
                 ledger_id: Principal::from_slice(&[99, 1]),
-                index_id: None,
                 symbol: "ckTest".into(),
                 minimum_deposit_amount: 1,
                 deposit_fee: 100,

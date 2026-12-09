@@ -97,7 +97,6 @@ pub fn spl_token_registration(ledger_id: Principal) -> SplTokenRegistration {
         token_program: spl_token_interface::id().to_string(),
         decimals: DECIMALS,
         ledger_id,
-        index_id: None,
         symbol: "ckSPL".to_string(),
         minimum_deposit_amount: MINIMUM_DEPOSIT_AMOUNT,
         deposit_fee: DEPOSIT_FEE,

@@ -37,7 +37,6 @@ fn setup(operating: u64, main: u64) {
                     token_program: spl_token_interface::id().to_string(),
                     decimals: 6,
                     ledger_id: Principal::from_slice(&[id, 1]),
-                    index_id: None,
                     symbol: format!("ckTest{id}"),
                     minimum_deposit_amount: 1,
                     deposit_fee: 10,

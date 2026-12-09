@@ -68,7 +68,6 @@ fn setup() {
                         token_program: spl_token_interface::id().to_string(),
                         decimals: 6,
                         ledger_id: ledger_of(mint),
-                        index_id: None,
                         symbol: format!("ckTest{}", mint.to_bytes()[0]),
                         minimum_deposit_amount: 1,
                         deposit_fee: TOKEN_FEE,

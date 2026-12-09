@@ -38,7 +38,6 @@ fn registration(mint: Address, ledger_id: u8) -> SplTokenRegistration {
         token_program: spl_token_interface::id().to_string(),
         decimals: 6,
         ledger_id: Principal::from_slice(&[ledger_id, 1]),
-        index_id: None,
         symbol: "ckTest".into(),
         minimum_deposit_amount: MINIMUM_NET,
         deposit_fee: FEE,
