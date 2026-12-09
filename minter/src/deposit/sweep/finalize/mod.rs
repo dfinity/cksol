@@ -2,10 +2,7 @@ use crate::{
     constants::MAX_CONCURRENT_RPC_CALLS,
     rpc::get_transaction,
     runtime::CanisterRuntime,
-    state::{
-        Sweep, SweepSettlementError, audit::process_event, event::EventType, mutate_state,
-        read_state,
-    },
+    state::{Sweep, SweepSettlementError, audit::process_event, event::EventType, mutate_state},
     storage::{FailedCreditReason, record_failed_credit_attempt},
 };
 use canlog::log;
@@ -26,20 +23,29 @@ mod tests;
 /// only when this round credited or quarantined a sweep and finalized sweeps are left. A
 /// round whose fetches all failed is retried at the timer interval instead of in a hot loop.
 pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
-    let (finalized_count, round): (usize, Vec<(Signature, Sweep)>) = read_state(|state| {
-        let finalized = state.deposits().finalized();
+    let (finalized_count, round): (usize, Vec<(Signature, Sweep)>) = mutate_state(|state| {
+        let finalized_count = state.deposits().finalized().len();
         (
-            finalized.len(),
-            finalized
-                .iter()
-                .take(MAX_CONCURRENT_RPC_CALLS)
+            finalized_count,
+            state
+                .finalized_sweeps_round(MAX_CONCURRENT_RPC_CALLS)
+                .into_iter()
                 .map(|(signature, sweep)| (*signature, sweep.clone()))
                 .collect(),
         )
     });
-    if round.is_empty() {
+    let Some((last_signature, _)) = round.last() else {
+        // Restart from the head when new entries arrive after the queue drains.
+        mutate_state(|state| state.deposit_cursors_mut().finalize.clear());
         return false;
-    }
+    };
+    // Continue past this round even if all its RPC reads fail.
+    mutate_state(|state| {
+        state
+            .deposit_cursors_mut()
+            .finalize
+            .advance(*last_signature)
+    });
 
     let outcomes = futures::future::join_all(
         round
@@ -104,5 +110,11 @@ pub async fn credit_finalized_sweeps<R: CanisterRuntime>(runtime: &R) -> bool {
         settled_count += 1;
     }
 
+    mutate_state(|state| {
+        if state.deposits().finalized().is_empty() {
+            // Restart from the head when new entries arrive after the queue drains.
+            state.deposit_cursors_mut().finalize.clear();
+        }
+    });
     settled_count > 0 && settled_count < finalized_count
 }

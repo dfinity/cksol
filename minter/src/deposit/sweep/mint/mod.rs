@@ -28,8 +28,8 @@ pub async fn process_pending_mints<R: CanisterRuntime>(runtime: R) {
 
     let MintRound {
         pending_mints,
-        more_pending_mints_than_one_round,
-    } = read_state(MintRound::next);
+        more_pending_mints,
+    } = mutate_state(MintRound::next);
 
     if pending_mints.is_empty() {
         return;
@@ -41,6 +41,8 @@ pub async fn process_pending_mints<R: CanisterRuntime>(runtime: R) {
         .collect();
 
     for (deposit_id, pending) in pending_mints {
+        // Advance before the ledger call, including when its outcome remains retryable.
+        mutate_state(|state| state.deposit_cursors_mut().mint.advance(deposit_id));
         process_pending_mint(&runtime, deposit_id, pending).await;
     }
 
@@ -49,28 +51,34 @@ pub async fn process_pending_mints<R: CanisterRuntime>(runtime: R) {
             .iter()
             .any(|deposit_id| !state.deposits().pending_mints().contains_key(deposit_id))
     });
-    if round_made_progress && more_pending_mints_than_one_round {
+
+    mutate_state(|state| {
+        if state.deposits().pending_mints().is_empty() {
+            // Restart from the head when new entries arrive after the queue drains.
+            state.deposit_cursors_mut().mint.clear();
+        }
+    });
+
+    if round_made_progress && more_pending_mints {
         runtime.set_timer(Duration::ZERO, process_pending_mints);
     }
 }
 
 struct MintRound {
     pending_mints: Vec<(DepositSolId, PendingMint)>,
-    more_pending_mints_than_one_round: bool,
+    more_pending_mints: bool,
 }
 
 impl MintRound {
-    fn next(state: &State) -> Self {
+    fn next(state: &mut State) -> Self {
+        let pending_mints: Vec<_> = state
+            .pending_mints_round(MAX_PENDING_MINTS_PER_ROUND)
+            .into_iter()
+            .map(|(deposit_id, pending)| (*deposit_id, *pending))
+            .collect();
         Self {
-            pending_mints: state
-                .deposits()
-                .pending_mints()
-                .iter()
-                .map(|(deposit_id, pending)| (*deposit_id, *pending))
-                .take(MAX_PENDING_MINTS_PER_ROUND)
-                .collect(),
-            more_pending_mints_than_one_round: state.deposits().pending_mints().len()
-                > MAX_PENDING_MINTS_PER_ROUND,
+            more_pending_mints: state.deposits().pending_mints().len() > pending_mints.len(),
+            pending_mints,
         }
     }
 }
