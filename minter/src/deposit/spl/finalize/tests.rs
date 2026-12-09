@@ -8,7 +8,10 @@ use crate::{
         event::{Event, EventType, TransactionPurpose},
         mutate_state, read_state, reset_state,
     },
-    storage::{FailedCreditReason, failed_credit_attempt_count, reset_events, with_event_iter},
+    storage::{
+        FailedCreditReason, FinalizedQueue, failed_credit_attempt_count, reset_events,
+        with_event_iter,
+    },
     test_fixtures::{
         DEFAULT_BLOCK_HEIGHT, EventsAssert, account, confirmed_block_at_height, devnet_sweep,
         events, finalized_status, init_args_with_nonce_account, init_state,
@@ -576,7 +579,7 @@ async fn should_process_sol_and_spl_sweeps_from_one_status_check() {
     );
     let sol_sig = crate::test_fixtures::signature(7);
     events::submit_sweep_to(sol_sig, vec![sol_id], devnet_sweep::minter_main_address());
-    let not_found = failed_credit_attempt_count(FailedCreditReason::NotFound);
+    let not_found = failed_credit_attempt_count(FinalizedQueue::Sol, FailedCreditReason::NotFound);
 
     // The SOL sweep failed and the SPL sweep succeeded. Statuses follow the signature order.
     let mut signatures = [sol_sig, spl_sig];
@@ -633,7 +636,7 @@ async fn should_process_sol_and_spl_sweeps_from_one_status_check() {
     EventsAssert::from_recorded()
         .expect_contains_event_eq(EventType::SucceededTransaction { signature: spl_sig });
     assert_eq!(
-        failed_credit_attempt_count(FailedCreditReason::NotFound),
+        failed_credit_attempt_count(FinalizedQueue::Sol, FailedCreditReason::NotFound),
         not_found
     );
     assert_no_resubmission(&runtime);
@@ -740,11 +743,151 @@ async fn should_quarantine_disagreement_between_finalized_status_and_transaction
 }
 
 #[tokio::test]
+async fn should_count_spl_settlement_failures_only_in_their_queue_and_reason() {
+    // Use real settlement calls for both observed queues. Only their metrics change;
+    // unreadable outcomes keep their reservation, and mismatches still quarantine.
+    for queue in [FinalizedQueue::Spl, FinalizedQueue::FailedSpl] {
+        for (name, reason) in [
+            ("transaction not found", FailedCreditReason::NotFound),
+            ("RPC call failed", FailedCreditReason::RpcError),
+            (
+                "invalid transaction encoding",
+                FailedCreditReason::InvalidResponse,
+            ),
+            (
+                "missing transaction metadata",
+                FailedCreditReason::Unreadable,
+            ),
+            (
+                "balances do not match the plan",
+                FailedCreditReason::Mismatch,
+            ),
+        ] {
+            let sweeps = setup(1);
+            let sweep = &sweeps[0];
+            let sig = signature(sweep);
+            let failed = queue == FinalizedQueue::FailedSpl;
+            record(if failed {
+                EventType::FailedTransaction { signature: sig }
+            } else {
+                EventType::SucceededTransaction { signature: sig }
+            });
+            let counts_before = [
+                (FinalizedQueue::Sol, "sol"),
+                (FinalizedQueue::Spl, "spl"),
+                (FinalizedQueue::FailedSpl, "failed_spl"),
+            ]
+            .map(|(queue, label)| {
+                (
+                    queue,
+                    label,
+                    FailedCreditReason::ALL
+                        .map(|reason| (reason, failed_credit_attempt_count(queue, reason))),
+                )
+            });
+            let events_before = recorded();
+            let runtime = match reason {
+                FailedCreditReason::NotFound => outcome(clock(), None),
+                FailedCreditReason::RpcError => {
+                    clock().add_stub_error(ic_canister_runtime::IcError::CallPerformFailed)
+                }
+                FailedCreditReason::InvalidResponse => {
+                    let mut fetched = fixture::outcome(sweep, Some(fixture::meta(sweep)));
+                    fetched.transaction.transaction = solana_transaction_status_client_types::EncodedTransaction::Binary(
+                        "not a transaction".into(),
+                        solana_transaction_status_client_types::TransactionBinaryEncoding::Base64,
+                    );
+                    outcome(clock(), Some(fetched))
+                }
+                FailedCreditReason::Unreadable => {
+                    outcome(clock(), Some(fixture::outcome(sweep, None)))
+                }
+                FailedCreditReason::Mismatch => {
+                    let mut meta = if failed {
+                        failed_meta(sweep, 10_000)
+                    } else {
+                        fixture::meta(sweep)
+                    };
+                    meta.post_balances[0] -= 1;
+                    outcome(clock(), Some(fixture::outcome(sweep, Some(meta))))
+                }
+            };
+            let run_again = if failed {
+                settle_failed_spl_sweeps(&runtime).await
+            } else {
+                credit_finalized_spl_sweeps(&runtime).await
+            };
+            assert!(!run_again, "{queue:?}: {name}");
+            assert_eq!(
+                fetched_signatures(&runtime),
+                vec![sig.into()],
+                "{queue:?}: {name}"
+            );
+            let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
+            crate::metrics::encode_failed_credit_metrics(&mut encoder).unwrap();
+            let metrics = String::from_utf8(encoder.into_inner()).unwrap();
+            for (other_queue, label, counts) in counts_before {
+                for (other_reason, before) in counts {
+                    let expected =
+                        before + u64::from(other_queue == queue && other_reason == reason);
+                    assert_eq!(
+                        failed_credit_attempt_count(other_queue, other_reason),
+                        expected,
+                        "{queue:?}: {name}: {other_queue:?}/{other_reason:?}"
+                    );
+                    let expected_line = format!(
+                        "failed_credit_attempts{{queue=\"{label}\",reason=\"{}\"}} {expected} 0",
+                        other_reason.label(),
+                    );
+                    assert!(
+                        metrics.lines().any(|line| line == expected_line),
+                        "{queue:?}: {name}: missing {expected_line} in {metrics}"
+                    );
+                }
+            }
+            read_state(|state| {
+                let deposits = state.spl_deposits();
+                let observed = if failed {
+                    deposits.failed()
+                } else {
+                    deposits.finalized()
+                };
+                assert_eq!(
+                    observed.len(),
+                    usize::from(reason != FailedCreditReason::Mismatch)
+                );
+                assert_eq!(
+                    deposits.quarantined().len(),
+                    usize::from(reason == FailedCreditReason::Mismatch)
+                );
+                assert!(deposits.pending_mints().is_empty());
+                assert!(deposits.dropped().is_empty());
+                assert_eq!(state.balance(), 1_990_000);
+                assert_eq!(state.operating_balance().balance(), 990_000);
+            });
+            if reason == FailedCreditReason::Mismatch {
+                EventsAssert::from_recorded()
+                    .expect_contains_event_eq(EventType::QuarantinedSplSweep { signature: sig });
+            } else {
+                assert_eq!(recorded(), events_before, "{queue:?}: {name}");
+            }
+            assert_no_resubmission(&runtime);
+            assert_replay();
+        }
+    }
+}
+
+#[tokio::test]
 async fn should_advance_past_unreadable_outcomes_in_bounded_rounds() {
     const COUNT: usize = MAX_CONCURRENT_RPC_CALLS + 1;
     for failed in [false, true] {
         let sweeps = setup(COUNT as u64);
-        let not_found = failed_credit_attempt_count(FailedCreditReason::NotFound);
+        let queue = if failed {
+            FinalizedQueue::FailedSpl
+        } else {
+            FinalizedQueue::Spl
+        };
+        let not_found = failed_credit_attempt_count(queue, FailedCreditReason::NotFound);
         let status = if failed {
             failed_status()
         } else {
@@ -794,10 +937,10 @@ async fn should_advance_past_unreadable_outcomes_in_bounded_rounds() {
                 1_000_000 - 10_000 * COUNT as u64
             );
         });
-        // The failed-credit metrics count SOL sweeps only.
+        // Both rounds count their failed reads in the selected SPL queue.
         assert_eq!(
-            failed_credit_attempt_count(FailedCreditReason::NotFound),
-            not_found
+            failed_credit_attempt_count(queue, FailedCreditReason::NotFound),
+            not_found + 2 * MAX_CONCURRENT_RPC_CALLS as u64
         );
         assert_replay();
     }
