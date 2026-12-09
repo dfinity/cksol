@@ -270,11 +270,6 @@ pub(crate) fn encode_operating_balance_metrics(
         operating.completed_refills().metric_value(),
         "Completed refill burns, including deduplicated burns.",
     )?;
-    w.encode_counter(
-        "operating_refills_failed",
-        operating.failed_refills().metric_value(),
-        "Definitively rejected first refill attempts.",
-    )?;
     storage::with_unstable_metrics(|m| -> std::io::Result<()> {
         // Absence after upgrade means no fresh read, not an empty top-up account.
         w.encode_gauge(

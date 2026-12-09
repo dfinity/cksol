@@ -55,9 +55,6 @@ impl From<EventType> for CandidEventType {
                 refill_id,
                 burn_block_index,
             },
-            EventType::FailedOperatingRefill { refill_id, reason } => {
-                CandidEventType::FailedOperatingRefill { refill_id, reason }
-            }
             EventType::QuarantinedOperatingRefill { refill_id } => {
                 CandidEventType::QuarantinedOperatingRefill { refill_id }
             }
@@ -248,9 +245,6 @@ impl TryFrom<CandidEventType> for EventType {
                 refill_id,
                 burn_block_index,
             },
-            CandidEventType::FailedOperatingRefill { refill_id, reason } => {
-                EventType::FailedOperatingRefill { refill_id, reason }
-            }
             CandidEventType::QuarantinedOperatingRefill { refill_id } => {
                 EventType::QuarantinedOperatingRefill { refill_id }
             }

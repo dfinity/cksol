@@ -280,7 +280,7 @@ The minter's main SOL account pays for deposit sweeps. An operating-balance coun
 
 Operators fund the ckSOL top-up account returned by `get_operating_balance`, the minter's `0xbeef` subaccount. Automatic refill burns from that account, reducing the amount of ckSOL that must be backed while leaving SOL at the main address. The operating balance is credited only after the burn succeeds or is deduplicated.
 
-Refills default to enabled, a low-water mark of 10,000,000 lamports and a target of 100,000,000. A new refill starts below the low-water mark and is capped by available top-up ckSOL. Its intent is recorded before the ledger call. Retries keep the same amount, memo and timestamp. Definitive first-attempt failures clear it; uncertain outcomes that cannot be retried safely are quarantined. Disabling refills does not discard a pending intent.
+Refills default to enabled, a low-water mark of 10,000,000 lamports and a target of 100,000,000. A new refill starts below the low-water mark and is capped by available top-up ckSOL. Its intent is recorded before the ledger call. Retries keep the same amount, memo and timestamp. Definitive ledger rejections and uncertain outcomes that cannot be retried safely are quarantined. Disabling refills does not discard a pending intent.
 
 **Quarantined refill recovery**
 
@@ -308,7 +308,6 @@ Existing event tags and payload encodings stay unchanged. The following tags are
 | 20 | `QuarantinedPendingSplMint` | 0: `deposit_id` |
 | 21 | `RequestedOperatingRefill` | 0: `refill_id`; 1: `amount`; 2: `created_at_time` |
 | 22 | `CompletedOperatingRefill` | 0: `refill_id`; 1: `burn_block_index` |
-| 23 | `FailedOperatingRefill` | 0: `refill_id`; 1: `reason` |
 | 24 | `QuarantinedOperatingRefill` | 0: `refill_id` |
 | 25 | `AcceptedSplWithdrawalRequest` | 0: request, defined below |
 | 26 | `FailedSplWithdrawalRequest` | 0: `cksol_burn_block_index`; 1: `to`; 2: `reimbursed_amount` |
@@ -440,7 +439,7 @@ The minter adds these metrics to its `/metrics` endpoint. Counters marked "since
 | `operating_balance`, `operating_balance_low`, `operating_balance_shortfall` | gauge | Operating SOL, whether it is below the low-water mark, and the uncovered cost of SPL withdrawals |
 | `operating_refill_enabled`, `operating_refill_low_water_mark`, `operating_refill_target` | gauge | Current refill settings |
 | `operating_refill_pending`, `operating_refill_quarantined` | gauge | State of the current refill intent |
-| `operating_refills_completed`, `operating_refills_failed` | counter | Refill burns that completed or were definitively rejected |
+| `operating_refills_completed` | counter | Refill burns that completed, including deduplicated burns |
 | `operating_refill_errors{reason}` | counter, since upgrade | Refill errors |
 | `operating_top_up_balance`, `operating_top_up_balance_known`, `operating_top_up_balance_read_timestamp_seconds`, `operating_top_up_underfunded` | gauge | Last-read ckSOL balance of the top-up account, whether and when it was read, and whether it cannot fund a full refill |
 

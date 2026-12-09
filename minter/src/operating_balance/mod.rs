@@ -51,7 +51,7 @@ pub async fn refill_operating_balance<R: CanisterRuntime>(runtime: R) {
     };
     if let Some(pending) = read_state(|s| s.operating_balance().pending()) {
         if !pending.quarantined {
-            burn_refill(&runtime, pending, false).await;
+            burn_refill(&runtime, pending).await;
         }
         return;
     }
@@ -106,14 +106,10 @@ pub async fn refill_operating_balance<R: CanisterRuntime>(runtime: R) {
         },
     );
     let pending = read_state(|s| s.operating_balance().pending().unwrap());
-    burn_refill(&runtime, pending, true).await;
+    burn_refill(&runtime, pending).await;
 }
 
-async fn burn_refill<R: CanisterRuntime>(
-    runtime: &R,
-    pending: PendingOperatingRefill,
-    first_attempt: bool,
-) {
+async fn burn_refill<R: CanisterRuntime>(runtime: &R, pending: PendingOperatingRefill) {
     let refill_id = pending.refill_id;
     let age = Duration::from_nanos(runtime.time().saturating_sub(pending.created_at_time));
     if age > LEDGER_DEDUPLICATION_WINDOW {
@@ -139,27 +135,12 @@ async fn burn_refill<R: CanisterRuntime>(
             return;
         }
         Ok(Err(
-            error @ (TransferError::BadFee { .. }
+            TransferError::BadFee { .. }
             | TransferError::BadBurn { .. }
-            | TransferError::InsufficientFunds { .. }),
+            | TransferError::InsufficientFunds { .. },
         )) => {
-            // On a retry, rejection of this call alone does not prove the earlier burn failed.
-            if first_attempt {
-                record_operating_refill_error(OperatingRefillErrorReason::Rejected);
-                record_event(
-                    runtime,
-                    EventType::FailedOperatingRefill {
-                        refill_id,
-                        reason: format!("{error:?}"),
-                    },
-                );
-            } else {
-                quarantine(
-                    runtime,
-                    refill_id,
-                    OperatingRefillErrorReason::RejectedAfterUnknownOutcome,
-                );
-            }
+            // These rejections are unexpected. Stop new refills until the cause is resolved.
+            quarantine(runtime, refill_id, OperatingRefillErrorReason::Rejected);
             return;
         }
         Ok(Err(error)) => {

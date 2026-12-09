@@ -84,24 +84,23 @@ fn should_accept_the_minimum_refill_gap_without_overflow() {
 }
 
 #[test]
-fn should_credit_only_completed_burns_and_keep_ids_after_failure() {
+fn should_credit_only_completed_burns_and_advance_refill_ids() {
     let mut funds = OperatingBalance::default();
     funds.set_config(config());
     assert_eq!(funds.refill_amount(), 1_000_100);
     funds.request_refill(0, 40, 10);
     assert_eq!(funds.balance(), 0);
     assert_eq!(funds.refill_amount(), 0);
-    funds.fail_refill(0);
+    funds.complete_refill(0);
     assert_eq!(funds.next_refill_id(), 1);
-    assert_eq!(funds.balance(), 0);
+    assert_eq!(funds.balance(), 40);
+    assert_eq!(funds.refill_amount(), 1_000_060);
+    assert_eq!(funds.completed_refills(), 1);
+    assert!(funds.pending().is_none());
     funds.request_refill(1, 60, 20);
     funds.complete_refill(1);
-    assert_eq!(funds.balance(), 60);
-    assert_eq!(funds.refill_amount(), 1_000_040);
-    assert_eq!(funds.completed_refills(), 1);
-    assert_eq!(funds.failed_refills(), 1);
-    funds.request_refill(2, 40, 30);
-    funds.complete_refill(2);
+    assert_eq!(funds.next_refill_id(), 2);
+    assert_eq!(funds.completed_refills(), 2);
     assert_eq!(funds.balance(), 100);
     assert_eq!(funds.refill_amount(), 0); // Exactly at the low-water mark.
 }
@@ -135,15 +134,6 @@ fn should_replay_serialized_refill_events_with_disabled_or_changed_settings() {
         }),
         EventType::RequestedOperatingRefill {
             refill_id: 0,
-            amount: 50,
-            created_at_time: 100,
-        },
-        EventType::FailedOperatingRefill {
-            refill_id: 0,
-            reason: "InsufficientFunds".into(),
-        },
-        EventType::RequestedOperatingRefill {
-            refill_id: 1,
             amount: 75,
             created_at_time: 200,
         },
@@ -155,7 +145,7 @@ fn should_replay_serialized_refill_events_with_disabled_or_changed_settings() {
             ..Default::default()
         }),
         EventType::CompletedOperatingRefill {
-            refill_id: 1,
+            refill_id: 0,
             burn_block_index: 42,
         },
         EventType::Upgrade(UpgradeArgs {
@@ -163,11 +153,11 @@ fn should_replay_serialized_refill_events_with_disabled_or_changed_settings() {
             ..Default::default()
         }),
         EventType::RequestedOperatingRefill {
-            refill_id: 2,
+            refill_id: 1,
             amount: 80,
             created_at_time: 300,
         },
-        EventType::QuarantinedOperatingRefill { refill_id: 2 },
+        EventType::QuarantinedOperatingRefill { refill_id: 1 },
     ];
     let events: Vec<_> = events
         .into_iter()
@@ -204,11 +194,11 @@ fn should_replay_serialized_refill_events_with_disabled_or_changed_settings() {
     let funds = state.operating_balance();
     assert_eq!(state.balance(), 0); // Refill credits do not fabricate observed SOL.
     assert_eq!(funds.balance(), 75);
-    assert_eq!(funds.next_refill_id(), 3);
+    assert_eq!(funds.next_refill_id(), 2);
     assert_eq!(
         funds.pending(),
         Some(PendingOperatingRefill {
-            refill_id: 2,
+            refill_id: 1,
             amount: 80,
             created_at_time: 300,
             quarantined: true
@@ -233,13 +223,6 @@ fn should_keep_refill_event_tags_and_legacy_upgrade_fields() {
             EventType::CompletedOperatingRefill {
                 refill_id: 0,
                 burn_block_index: 1,
-            },
-        ),
-        (
-            23,
-            EventType::FailedOperatingRefill {
-                refill_id: 0,
-                reason: "rejected".into(),
             },
         ),
         (24, EventType::QuarantinedOperatingRefill { refill_id: 0 }),

@@ -236,38 +236,78 @@ async fn should_retain_intent_on_transient_errors() {
 }
 
 #[tokio::test]
-async fn should_clear_first_attempt_rejections_and_use_a_new_refill_id() {
-    for error in [
-        TransferError::InsufficientFunds {
-            balance: 0u8.into(),
-        },
-        TransferError::BadBurn {
-            min_burn_amount: (TARGET + 1).into(),
-        },
-        TransferError::BadFee {
-            expected_fee: 1u8.into(),
-        },
+async fn should_quarantine_first_attempt_rejections_and_block_new_refills() {
+    for (name, error) in [
+        (
+            "insufficient funds",
+            TransferError::InsufficientFunds {
+                balance: 0u8.into(),
+            },
+        ),
+        (
+            "burn below minimum",
+            TransferError::BadBurn {
+                min_burn_amount: (TARGET + 1).into(),
+            },
+        ),
+        (
+            "unexpected fee",
+            TransferError::BadFee {
+                expected_fee: 1u8.into(),
+            },
+        ),
     ] {
         setup();
         let rejections = errors(OperatingRefillErrorReason::Rejected);
         let rejected = runtime()
             .add_stub_response(Nat::from(TARGET))
             .add_stub_response(Err::<Nat, TransferError>(error));
-        refill_operating_balance(rejected).await;
-        assert_eq!(errors(OperatingRefillErrorReason::Rejected), rejections + 1);
-        assert!(read_state(|s| s.operating_balance().pending()).is_none());
-        assert_eq!(read_state(|s| s.operating_balance().balance()), 0);
-        assert_eq!(read_state(|s| s.operating_balance().failed_refills()), 1);
-        let next = runtime()
-            .add_stub_response(Nat::from(TARGET))
-            .add_stub_response(Ok::<Nat, TransferError>(42u8.into()));
-        refill_operating_balance(next.clone()).await;
-        let args = next.sent_update_calls()[1].single_arg::<TransferArg>();
+        refill_operating_balance(rejected.clone()).await;
+        assert_eq!(rejected.sent_update_calls().len(), 2, "{name}");
         assert_eq!(
-            args.memo,
-            Some(Memo::from(BurnMemo::OperatingRefill { refill_id: 1 }).into())
+            errors(OperatingRefillErrorReason::Rejected),
+            rejections + 1,
+            "{name}"
         );
-        assert_eq!(read_state(|s| s.operating_balance().balance()), TARGET);
+        let intent = pending();
+        assert!(intent.quarantined, "{name}");
+        assert_eq!(intent.refill_id, 0, "{name}");
+        assert_eq!(intent.amount, TARGET, "{name}");
+        assert_eq!(intent.created_at_time, recorded_created_at_time(), "{name}");
+        assert_eq!(read_state(|s| s.operating_balance().balance()), 0, "{name}");
+        assert_metrics(&[
+            "operating_refill_pending 1 ",
+            "operating_refill_quarantined 1 ",
+        ]);
+        let events_before = with_event_iter(|events| events.collect::<Vec<_>>());
+        assert!(matches!(
+            events_before.last().unwrap().payload,
+            EventType::QuarantinedOperatingRefill { refill_id: 0 }
+        ));
+
+        // Repeated timer ticks must not retry the burn or create another intent.
+        for _ in 0..3 {
+            let idle = runtime();
+            refill_operating_balance(idle.clone()).await;
+            assert!(idle.sent_update_calls().is_empty(), "{name}");
+        }
+        assert_eq!(pending(), intent, "{name}");
+        assert_eq!(
+            read_state(|s| s.operating_balance().next_refill_id()),
+            1,
+            "{name}"
+        );
+        assert_eq!(
+            errors(OperatingRefillErrorReason::Rejected),
+            rejections + 1,
+            "{name}"
+        );
+        assert_eq!(
+            with_event_iter(|events| events.collect::<Vec<_>>()),
+            events_before,
+            "{name}"
+        );
+        read_state(|state| assert_eq!(&replay(), state, "{name}"));
     }
 }
 
@@ -285,10 +325,7 @@ async fn should_quarantine_a_rejection_after_unknown_outcome() {
     ));
     refill_operating_balance(retry).await;
     assert!(pending().quarantined);
-    assert_eq!(
-        errors(OperatingRefillErrorReason::RejectedAfterUnknownOutcome),
-        1
-    );
+    assert_eq!(errors(OperatingRefillErrorReason::Rejected), 1);
     assert_metrics(&[
         "operating_refill_pending 1 ",
         "operating_refill_quarantined 1 ",
@@ -565,6 +602,5 @@ async fn should_report_a_top_up_balance_equal_to_the_target_as_funded() {
     assert_metrics(&[
         "operating_top_up_underfunded 0 ",
         "operating_refills_completed 1 ",
-        "operating_refills_failed 0 ",
     ]);
 }

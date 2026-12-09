@@ -170,12 +170,6 @@ fn apply_state_transition(state: &mut State, payload: &EventType, timestamp: u64
         } => {
             state.operating_balance.complete_refill(*refill_id);
         }
-        EventType::FailedOperatingRefill {
-            refill_id,
-            reason: _,
-        } => {
-            state.operating_balance.fail_refill(*refill_id);
-        }
         EventType::QuarantinedOperatingRefill { refill_id } => {
             state.operating_balance.quarantine_refill(*refill_id);
         }

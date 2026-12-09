@@ -24,7 +24,6 @@ pub struct OperatingBalance {
     next_refill_id: u64,
     pending: Option<PendingOperatingRefill>,
     completed_refills: u64,
-    failed_refills: u64,
 }
 
 impl State {
@@ -52,10 +51,6 @@ impl OperatingBalance {
 
     pub fn completed_refills(&self) -> u64 {
         self.completed_refills
-    }
-
-    pub fn failed_refills(&self) -> u64 {
-        self.failed_refills
     }
 
     /// Amount needed to reach the target; zero when a new refill is not due.
@@ -116,12 +111,6 @@ impl OperatingBalance {
             .checked_add(pending.amount)
             .expect("BUG: operating balance overflow");
         self.completed_refills += 1;
-        self.pending = None;
-    }
-
-    pub(super) fn fail_refill(&mut self, refill_id: u64) {
-        self.pending_refill(refill_id);
-        self.failed_refills += 1;
         self.pending = None;
     }
 

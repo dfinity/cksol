@@ -1726,10 +1726,6 @@ pub mod arb {
                     burn_block_index,
                 }
             }),
-            (any::<u64>(), ".*").prop_map(|(refill_id, reason)| EventType::FailedOperatingRefill {
-                refill_id,
-                reason
-            }),
             any::<u64>().prop_map(|refill_id| EventType::QuarantinedOperatingRefill { refill_id }),
         ]
     }

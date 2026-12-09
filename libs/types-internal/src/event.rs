@@ -163,8 +163,6 @@ pub enum EventType {
         refill_id: u64,
         burn_block_index: u64,
     },
-    /// The first burn attempt was definitively rejected; no operating SOL is credited.
-    FailedOperatingRefill { refill_id: u64, reason: String },
     /// The unresolved intent remains reserved for manual ledger reconciliation.
     QuarantinedOperatingRefill { refill_id: u64 },
 }

@@ -77,20 +77,18 @@ pub enum OperatingRefillErrorReason {
     DeduplicationExpired,
     TooOld,
     Rejected,
-    RejectedAfterUnknownOutcome,
     CreatedInFuture,
     LedgerError,
     CallError,
 }
 
 impl OperatingRefillErrorReason {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::BalanceOverflow,
         Self::BalanceRead,
         Self::DeduplicationExpired,
         Self::TooOld,
         Self::Rejected,
-        Self::RejectedAfterUnknownOutcome,
         Self::CreatedInFuture,
         Self::LedgerError,
         Self::CallError,
@@ -103,7 +101,6 @@ impl OperatingRefillErrorReason {
             Self::DeduplicationExpired => "deduplication_expired",
             Self::TooOld => "too_old",
             Self::Rejected => "rejected",
-            Self::RejectedAfterUnknownOutcome => "rejected_after_unknown_outcome",
             Self::CreatedInFuture => "created_in_future",
             Self::LedgerError => "ledger_error",
             Self::CallError => "call_error",
