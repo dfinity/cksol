@@ -308,19 +308,19 @@ Existing event tags and payload encodings stay unchanged. The following tags are
 | 20 | `QuarantinedPendingSplMint` | 0: `deposit_id` |
 | 21 | `RequestedOperatingRefill` | 0: `refill_id`; 1: `amount`; 2: `created_at_time` |
 | 22 | `CompletedOperatingRefill` | 0: `refill_id`; 1: `burn_block_index` |
-| 24 | `QuarantinedOperatingRefill` | 0: `refill_id` |
-| 25 | `AcceptedSplWithdrawalRequest` | 0: request, defined below |
-| 26 | `FailedSplWithdrawalRequest` | 0: `cksol_burn_block_index`; 1: `to`; 2: `reimbursed_amount` |
-| 27 | `CreatedSplWithdrawalTransaction` | 0: `cksol_burn_block_index`; 1: `nonce_account`; 2: `nonce_value` |
-| 28 | `SucceededSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent`; 2: `rent_spent` |
-| 29 | `FailedSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent` |
-| 30 | `QueuedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `to`; 3: `amount`; 4: `created_at_time` |
-| 31 | `ReimbursedSplCkSol` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `mint_block_index` |
-| 32 | `QuarantinedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind` |
-| 33 | `ReimbursedSplWithdrawal` | 0: `cksol_burn_block_index`; 1: `mint_block_index` |
-| 34 | `QuarantinedSplWithdrawalReimbursement` | 0: `cksol_burn_block_index` |
-| 35 | `FailedSplSweep` | 0: `signature`; 1: `lamports_spent` |
-| 36 | `HaltedSplWithdrawals` | 0: `signature`; 1: `rent_spent`; 2: `rent_reserve` |
+| 23 | `QuarantinedOperatingRefill` | 0: `refill_id` |
+| 24 | `AcceptedSplWithdrawalRequest` | 0: request, defined below |
+| 25 | `FailedSplWithdrawalRequest` | 0: `cksol_burn_block_index`; 1: `to`; 2: `reimbursed_amount` |
+| 26 | `CreatedSplWithdrawalTransaction` | 0: `cksol_burn_block_index`; 1: `nonce_account`; 2: `nonce_value` |
+| 27 | `SucceededSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent`; 2: `rent_spent` |
+| 28 | `FailedSplWithdrawalTransaction` | 0: `signature`; 1: `lamports_spent` |
+| 29 | `QueuedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `to`; 3: `amount`; 4: `created_at_time` |
+| 30 | `ReimbursedSplCkSol` | 0: `cksol_burn_block_index`; 1: `kind`; 2: `mint_block_index` |
+| 31 | `QuarantinedSplCkSolRefund` | 0: `cksol_burn_block_index`; 1: `kind` |
+| 32 | `ReimbursedSplWithdrawal` | 0: `cksol_burn_block_index`; 1: `mint_block_index` |
+| 33 | `QuarantinedSplWithdrawalReimbursement` | 0: `cksol_burn_block_index` |
+| 34 | `FailedSplSweep` | 0: `signature`; 1: `lamports_spent` |
+| 35 | `HaltedSplWithdrawals` | 0: `signature`; 1: `rent_spent`; 2: `rent_reserve` |
 
 The accepted request contains 0: `terms`, 1: `cksol_burn_block_index`, and 2: `ckspl_burn_block_index`. Its captured terms are:
 

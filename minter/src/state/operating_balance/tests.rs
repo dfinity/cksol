@@ -225,7 +225,7 @@ fn should_keep_refill_event_tags_and_legacy_upgrade_fields() {
                 burn_block_index: 1,
             },
         ),
-        (24, EventType::QuarantinedOperatingRefill { refill_id: 0 }),
+        (23, EventType::QuarantinedOperatingRefill { refill_id: 0 }),
     ];
     for (tag, payload) in payloads {
         let encoded = minicbor::to_vec(&payload).unwrap();

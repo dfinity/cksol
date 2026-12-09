@@ -263,7 +263,7 @@ pub enum EventType {
         burn_block_index: u64,
     },
     /// The unresolved intent remains reserved for manual ledger reconciliation.
-    #[n(24)]
+    #[n(23)]
     QuarantinedOperatingRefill {
         #[n(0)]
         refill_id: u64,
