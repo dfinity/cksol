@@ -2,16 +2,17 @@ use super::*;
 use crate::{
     constants::{CLASSIC_TOKEN_ACCOUNT_RENT_EXEMPTION, LEDGER_DEDUPLICATION_WINDOW},
     state::{CompletedSplCkSolRefund, PendingSplWithdrawalRequest, reset_state},
-    storage::reset_events,
+    storage::{FailedMintReason, MintQueue, reset_events},
     test_fixtures::{
-        EventsAssert, MINTER_ADDRESS, NONCE_ACCOUNT, account, init_schnorr_master_key, init_state,
-        init_state_with_args, ledger_canister_id, replayed_recorded_log,
-        runtime::TestCanisterRuntime, valid_init_args,
+        EventsAssert, MINTER_ADDRESS, NONCE_ACCOUNT, account, assert_mint_failure_metrics,
+        init_schnorr_master_key, init_state, init_state_with_args, ledger_canister_id,
+        replayed_recorded_log, runtime::TestCanisterRuntime, valid_init_args,
     },
 };
 use candid::{Nat, Principal};
 use cksol_types::SplRefundKind;
 use cksol_types_internal::{SplTokenRegistration, SplTokenUpdate, UpgradeArgs};
+use futures::FutureExt;
 use ic_canister_runtime::IcError;
 use icrc_ledger_types::{icrc1::transfer::TransferError, icrc2::transfer_from::TransferFromArgs};
 
@@ -2694,6 +2695,155 @@ mod settlement {
             }
         );
         assert_replay();
+    }
+
+    #[tokio::test]
+    async fn should_count_refund_and_reimbursement_failures_only_in_their_queue() {
+        type AddFailure = fn(TestCanisterRuntime) -> TestCanisterRuntime;
+        let cases: [(&str, AddFailure, FailedMintReason, bool); 6] = [
+            (
+                "ledger unavailable",
+                |runtime| {
+                    runtime.add_stub_response::<Result<Nat, TransferError>>(Err(
+                        TransferError::TemporarilyUnavailable,
+                    ))
+                },
+                FailedMintReason::LedgerError,
+                false,
+            ),
+            (
+                "clock ahead of the ledger",
+                |runtime| {
+                    runtime.add_stub_response::<Result<Nat, TransferError>>(Err(
+                        TransferError::CreatedInFuture { ledger_time: 0 },
+                    ))
+                },
+                FailedMintReason::CreatedInFuture,
+                false,
+            ),
+            (
+                "ledger call failed",
+                |runtime| runtime.add_stub_error(IcError::CallPerformFailed),
+                FailedMintReason::CallError,
+                false,
+            ),
+            (
+                "deduplication expired",
+                |runtime| {
+                    runtime
+                        .add_stub_response::<Result<Nat, TransferError>>(Err(TransferError::TooOld))
+                },
+                FailedMintReason::Expired,
+                false,
+            ),
+            (
+                "ledger rejected the mint",
+                |runtime| {
+                    runtime.add_stub_response::<Result<Nat, TransferError>>(Err(
+                        TransferError::BadFee {
+                            expected_fee: 10u8.into(),
+                        },
+                    ))
+                },
+                FailedMintReason::Rejected,
+                false,
+            ),
+            (
+                "callback traps after minting",
+                |runtime| {
+                    runtime
+                        .add_stub_response::<Result<Nat, TransferError>>(Ok(Nat::from(u128::MAX)))
+                },
+                FailedMintReason::UnknownOutcome,
+                true,
+            ),
+        ];
+        let mut expected = std::collections::BTreeMap::new();
+        for queue in [MintQueue::SplCkSolRefund, MintQueue::SplReimbursement] {
+            for (name, add_failure, expected_reason, traps) in cases {
+                // A failed transfer owes both a ckSOL rent refund and a ckSPL remint.
+                let signature = setup_sent_withdrawal();
+                finalize(outcome(&signature, None, true)).await;
+                read_state(|state| {
+                    assert!(state.pending_spl_cksol_refunds().contains_key(&42));
+                    assert!(
+                        state
+                            .pending_spl_withdrawal_reimbursements()
+                            .contains_key(&42)
+                    );
+                });
+                let runtime = add_failure(reimbursement_runtime([]));
+                let result = if queue == MintQueue::SplCkSolRefund {
+                    std::panic::AssertUnwindSafe(process_pending_cksol_refunds(runtime.clone()))
+                        .catch_unwind()
+                        .await
+                } else {
+                    std::panic::AssertUnwindSafe(process_pending_reimbursements(runtime.clone()))
+                        .catch_unwind()
+                        .await
+                };
+                assert_eq!(result.is_err(), traps, "{queue:?}: {name}");
+                let calls = runtime.sent_update_calls();
+                assert_eq!(calls.len(), 1, "{queue:?}: {name}");
+                assert_eq!(calls[0].method, "icrc1_transfer");
+                let ledger = if queue == MintQueue::SplCkSolRefund {
+                    ledger_canister_id()
+                } else {
+                    fixture::registration().ledger_id
+                };
+                assert_eq!(calls[0].canister_id, ledger, "{queue:?}: {name}");
+                *expected.entry((queue, expected_reason)).or_insert(0) += 1;
+                assert_mint_failure_metrics(&expected);
+
+                let quarantined = matches!(
+                    expected_reason,
+                    FailedMintReason::Expired
+                        | FailedMintReason::Rejected
+                        | FailedMintReason::UnknownOutcome
+                );
+                read_state(|state| {
+                    assert_eq!(
+                        state.pending_spl_cksol_refunds().contains_key(&42),
+                        queue != MintQueue::SplCkSolRefund || !quarantined
+                    );
+                    assert_eq!(
+                        state
+                            .pending_spl_withdrawal_reimbursements()
+                            .contains_key(&42),
+                        queue != MintQueue::SplReimbursement || !quarantined
+                    );
+                    assert_eq!(
+                        state.quarantined_spl_cksol_refunds().contains_key(&42),
+                        queue == MintQueue::SplCkSolRefund && quarantined
+                    );
+                    assert_eq!(
+                        state
+                            .quarantined_spl_withdrawal_reimbursements()
+                            .contains_key(&42),
+                        queue == MintQueue::SplReimbursement && quarantined
+                    );
+                });
+                assert_replay();
+                if !quarantined {
+                    // A successful retry keeps the original arguments and adds no failure.
+                    let retry = reimbursement_runtime([Ok(Nat::from(8u8))]);
+                    if queue == MintQueue::SplCkSolRefund {
+                        process_pending_cksol_refunds(retry.clone()).await;
+                    } else {
+                        process_pending_reimbursements(retry.clone()).await;
+                    }
+                    let retry_calls = retry.sent_update_calls();
+                    assert_eq!(retry_calls.len(), 1);
+                    assert_eq!(retry_calls[0].canister_id, ledger);
+                    assert_eq!(
+                        retry_calls[0].single_arg::<TransferArg>(),
+                        calls[0].single_arg::<TransferArg>()
+                    );
+                    assert_mint_failure_metrics(&expected);
+                    assert_replay();
+                }
+            }
+        }
     }
 
     #[tokio::test]
