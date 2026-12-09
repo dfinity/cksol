@@ -3,6 +3,7 @@ use crate::{
     constants::{FEE_PER_SIGNATURE, GET_BALANCE_CYCLES, RENT_EXEMPTION_THRESHOLD},
     ledger::client::LedgerClient,
     numeric::{LedgerBurnIndex, LedgerMintIndex},
+    queue_cursor::QueueCursor,
     rpc::BlockHeight,
     sol_transfer::{
         BATCH_WITHDRAWAL_TX_FEE, MAX_SIGNATURES, MAX_WITHDRAWALS_PER_NONCE_TX,
@@ -88,6 +89,12 @@ where
     })
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DepositCursors {
+    pub(crate) finalize: QueueCursor<Signature>,
+    pub(crate) mint: QueueCursor<DepositSolId>,
+}
+
 /// State of the minter.
 ///
 /// # Design
@@ -119,6 +126,7 @@ pub struct State {
     pending_deposit_sol_request_guards: BTreeSet<Account>,
     pending_withdrawal_request_guards: BTreeSet<Account>,
     deposits: Deposits,
+    deposit_cursors: DepositCursors,
     pending_withdrawal_requests: BTreeMap<LedgerBurnIndex, PendingWithdrawalRequest>,
     created_withdrawal_requests: BTreeMap<LedgerBurnIndex, PendingWithdrawalRequest>,
     sent_withdrawal_requests: BTreeMap<LedgerBurnIndex, SentWithdrawalRequest>,
@@ -201,6 +209,25 @@ impl State {
 
     pub fn deposits(&self) -> &Deposits {
         &self.deposits
+    }
+
+    pub(crate) fn finalized_sweeps_round(&mut self, limit: usize) -> Vec<(&Signature, &Sweep)> {
+        self.deposit_cursors
+            .finalize
+            .round(self.deposits.finalized(), limit)
+    }
+
+    pub(crate) fn pending_mints_round(
+        &mut self,
+        limit: usize,
+    ) -> Vec<(&DepositSolId, &PendingMint)> {
+        self.deposit_cursors
+            .mint
+            .round(self.deposits.pending_mints(), limit)
+    }
+
+    pub(crate) fn deposit_cursors_mut(&mut self) -> &mut DepositCursors {
+        &mut self.deposit_cursors
     }
 
     pub fn watchlist(&self) -> &Watchlist {
@@ -545,15 +572,15 @@ impl State {
         &self.created_withdrawal_requests
     }
 
-    pub fn withdrawal_batches(&self) -> WithdrawalBatches<'_> {
-        WithdrawalBatches {
+    pub fn withdrawal_plans(&self) -> WithdrawalPlans<'_> {
+        WithdrawalPlans {
             pending_requests: self.pending_withdrawal_requests.values().peekable(),
             available_balance: self.balance.saturating_sub(RENT_EXEMPTION_THRESHOLD),
         }
     }
 
     pub fn can_create_withdrawal_transaction(&self) -> bool {
-        self.nonce_pool.num_free_accounts() > 0 && self.withdrawal_batches().next().is_some()
+        self.nonce_pool.num_free_accounts() > 0 && self.withdrawal_plans().next().is_some()
     }
 
     pub fn has_unsigned_withdrawal_transaction(&self) -> bool {
@@ -928,6 +955,7 @@ impl TryFrom<InitArgs> for State {
             pending_deposit_sol_request_guards: BTreeSet::new(),
             pending_withdrawal_request_guards: BTreeSet::new(),
             deposits: Deposits::default(),
+            deposit_cursors: DepositCursors::default(),
             pending_withdrawal_requests: BTreeMap::new(),
             created_withdrawal_requests: BTreeMap::new(),
             sent_withdrawal_requests: BTreeMap::new(),
@@ -953,22 +981,47 @@ pub struct PendingWithdrawalRequest {
     pub created_at: u64,
 }
 
-/// Groups pending withdrawal requests, oldest first, into batches that the
-/// minter balance can pay for, including one transaction fee per batch and
-/// holding back the rent exemption threshold so a withdrawal transaction can
-/// never leave the main address below it.
+/// A withdrawal transaction to create. SOL requests are batched; other payout kinds
+/// can be added as separate variants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WithdrawalPlan {
+    Sol(Vec<WithdrawalRequest>),
+}
+
+impl std::fmt::Display for WithdrawalPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sol(requests) => {
+                write!(f, "withdrawal batch for burn indices ")?;
+                f.debug_list()
+                    .entries(requests.iter().map(|r| r.burn_block_index))
+                    .finish()
+            }
+        }
+    }
+}
+
+/// Builds affordable withdrawal plans, oldest request first.
+/// Each SOL plan groups requests into a batch with one transaction fee.
+/// Selection keeps the main address at or above the rent exemption threshold.
 ///
 /// Iteration stops at the first request the remaining balance cannot cover,
 /// so requests are never reordered or skipped.
-pub struct WithdrawalBatches<'a> {
+pub struct WithdrawalPlans<'a> {
     pending_requests: Peekable<btree_map::Values<'a, LedgerBurnIndex, PendingWithdrawalRequest>>,
     available_balance: Lamport,
 }
 
-impl Iterator for WithdrawalBatches<'_> {
-    type Item = Vec<WithdrawalRequest>;
+impl Iterator for WithdrawalPlans<'_> {
+    type Item = WithdrawalPlan;
 
     fn next(&mut self) -> Option<Self::Item> {
+        self.next_sol_batch()
+    }
+}
+
+impl WithdrawalPlans<'_> {
+    fn next_sol_batch(&mut self) -> Option<WithdrawalPlan> {
         let mut batch = Vec::new();
         while batch.len() < MAX_WITHDRAWALS_PER_NONCE_TX {
             let reserved_fee = if batch.is_empty() {
@@ -991,7 +1044,11 @@ impl Iterator for WithdrawalBatches<'_> {
             batch.push(pending.request.clone());
             self.pending_requests.next();
         }
-        if batch.is_empty() { None } else { Some(batch) }
+        if batch.is_empty() {
+            None
+        } else {
+            Some(WithdrawalPlan::Sol(batch))
+        }
     }
 }
 
