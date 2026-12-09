@@ -1001,10 +1001,9 @@ impl std::fmt::Display for WithdrawalPlan {
     }
 }
 
-/// Groups pending withdrawal requests, oldest first, into batches that the
-/// minter balance can pay for, including one transaction fee per batch and
-/// holding back the rent exemption threshold so a withdrawal transaction can
-/// never leave the main address below it.
+/// Builds affordable withdrawal plans, oldest request first.
+/// Each SOL plan groups requests into a batch with one transaction fee.
+/// Selection keeps the main address at or above the rent exemption threshold.
 ///
 /// Iteration stops at the first request the remaining balance cannot cover,
 /// so requests are never reordered or skipped.

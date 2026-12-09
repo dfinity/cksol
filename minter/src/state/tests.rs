@@ -1459,7 +1459,7 @@ mod oldest_incomplete_withdrawal_created_at {
     }
 }
 
-mod withdrawal_batches {
+mod withdrawal_plans {
     use super::*;
     use crate::{
         sol_transfer::{BATCH_WITHDRAWAL_TX_FEE, MAX_WITHDRAWALS_PER_NONCE_TX},
@@ -1491,9 +1491,9 @@ mod withdrawal_batches {
             let requests = [withdrawal_request(0, amount_to_transfer)];
             accept_withdrawal_requests(&mut state, requests.clone());
 
-            let batches: Vec<_> = state.withdrawal_plans().collect();
+            let plans: Vec<_> = state.withdrawal_plans().collect();
 
-            prop_assert_eq!(batches, vec![WithdrawalPlan::Sol(vec![requests[0].clone()])]);
+            prop_assert_eq!(plans, vec![WithdrawalPlan::Sol(vec![requests[0].clone()])]);
         }
 
         #[test]
@@ -1519,10 +1519,10 @@ mod withdrawal_batches {
             let requests = withdrawal_requests(NUM_REQUESTS_FOR_TWO_BATCHES);
             accept_withdrawal_requests(&mut state, requests.clone());
 
-            let batches: Vec<_> = state.withdrawal_plans().collect();
+            let plans: Vec<_> = state.withdrawal_plans().collect();
 
             prop_assert_eq!(
-                batches,
+                plans,
                 vec![
                     WithdrawalPlan::Sol(requests[..MAX_WITHDRAWALS_PER_NONCE_TX].to_vec()),
                     WithdrawalPlan::Sol(requests[MAX_WITHDRAWALS_PER_NONCE_TX..].to_vec())
@@ -1539,10 +1539,10 @@ mod withdrawal_batches {
             let requests = withdrawal_requests(NUM_REQUESTS_FOR_TWO_BATCHES);
             accept_withdrawal_requests(&mut state, requests.clone());
 
-            let batches: Vec<_> = state.withdrawal_plans().collect();
+            let plans: Vec<_> = state.withdrawal_plans().collect();
 
             prop_assert_eq!(
-                batches,
+                plans,
                 vec![WithdrawalPlan::Sol(requests[..MAX_WITHDRAWALS_PER_NONCE_TX].to_vec())]
             );
         }
@@ -1592,12 +1592,9 @@ mod withdrawal_batches {
         ];
         accept_withdrawal_requests(&mut state, requests.clone());
 
-        let batches: Vec<_> = state.withdrawal_plans().collect();
+        let plans: Vec<_> = state.withdrawal_plans().collect();
 
-        assert_eq!(
-            batches,
-            vec![WithdrawalPlan::Sol(vec![requests[0].clone()])]
-        );
+        assert_eq!(plans, vec![WithdrawalPlan::Sol(vec![requests[0].clone()])]);
     }
 
     #[test]
