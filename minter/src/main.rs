@@ -187,8 +187,9 @@ fn http_request(request: HttpRequest) -> HttpResponse {
                 }
             };
             let now = Timestamp::from_nanos(ic_cdk::api::time());
-            let dashboard =
-                read_state(|state| DashboardTemplate::from_state(state, now, pagination));
+            let dashboard = read_state(|state| {
+                DashboardTemplate::from_state(state, ic_cdk::api::canister_self(), now, pagination)
+            });
             HttpResponseBuilder::ok()
                 .header("Content-Type", "text/html; charset=utf-8")
                 .with_body_and_content_length(dashboard.render().unwrap())

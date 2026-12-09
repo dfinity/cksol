@@ -1,6 +1,7 @@
 use crate::{
     address::minter_address,
     numeric::lamports_to_sol,
+    operating_balance::operating_top_up_account,
     state::{QuarantineCause, State},
     utils::timed_sized_map::Timestamp,
 };
@@ -264,6 +265,13 @@ pub struct DashboardMintedSweep {
     pub mint_block_index: String,
 }
 
+pub struct DashboardOperatingRefill {
+    pub refill_id: u64,
+    pub amount: String,
+    pub created_at_time: String,
+    pub quarantined: bool,
+}
+
 #[derive(Template)]
 #[template(path = "dashboard.html")]
 pub struct DashboardTemplate {
@@ -277,6 +285,12 @@ pub struct DashboardTemplate {
     pub minimum_deposit_amount: String,
     pub minimum_withdrawal_amount: String,
     pub balance: String,
+    pub operating_balance: String,
+    pub operating_refill_enabled: bool,
+    pub operating_low_water_mark: String,
+    pub operating_target: String,
+    pub operating_top_up_account: String,
+    pub pending_operating_refill: Option<DashboardOperatingRefill>,
     pub automatic_deposit_fee: String,
     pub collected_automatic_deposit_fees: String,
     pub quarantined_swept_deposits_table: DashboardPaginatedTable<DashboardQuarantinedDeposit>,
@@ -288,6 +302,7 @@ pub struct DashboardTemplate {
 impl DashboardTemplate {
     pub fn from_state(
         state: &State,
+        minter_canister_id: Principal,
         now: Timestamp,
         pagination: DashboardPaginationParameters,
     ) -> Self {
@@ -442,6 +457,19 @@ impl DashboardTemplate {
             pagination.other_params("watched_deposit_addresses_start"),
         );
 
+        let operating = state.operating_balance();
+        let operating_refill_config = operating.config();
+        let pending_operating_refill =
+            operating.pending().map(|pending| DashboardOperatingRefill {
+                refill_id: pending.refill_id,
+                amount: lamports_to_sol(pending.amount),
+                created_at_time: format!(
+                    "{} ({} ns since epoch)",
+                    format_timestamp(Timestamp::from_nanos(pending.created_at_time)),
+                    pending.created_at_time
+                ),
+                quarantined: pending.quarantined,
+            });
         let network = state.solana_network();
         DashboardTemplate {
             solana_cluster: format!("{:?}", network),
@@ -454,6 +482,12 @@ impl DashboardTemplate {
             minimum_deposit_amount: lamports_to_sol(state.minimum_deposit_amount()),
             minimum_withdrawal_amount: lamports_to_sol(state.minimum_withdrawal_amount()),
             balance: lamports_to_sol(state.balance()),
+            operating_balance: lamports_to_sol(operating.balance()),
+            operating_refill_enabled: operating_refill_config.enabled,
+            operating_low_water_mark: lamports_to_sol(operating_refill_config.low_water_mark),
+            operating_target: lamports_to_sol(operating_refill_config.target),
+            operating_top_up_account: operating_top_up_account(minter_canister_id).to_string(),
+            pending_operating_refill,
             automatic_deposit_fee: state
                 .automatic_deposit_fee()
                 .map_or_else(|| "N/A".to_string(), lamports_to_sol),
