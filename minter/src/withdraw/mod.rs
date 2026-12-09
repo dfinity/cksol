@@ -234,21 +234,12 @@ async fn create_transaction<R: CanisterRuntime>(
         nonce_account,
         plan,
     } = reserved;
-    let label = match &plan {
-        WithdrawalPlan::Sol(requests) => format!(
-            "withdrawal batch for burn indices {:?}",
-            requests
-                .iter()
-                .map(|request| request.burn_block_index)
-                .collect::<Vec<_>>()
-        ),
-    };
     let nonce_value = match read_verified_nonce(runtime, nonce_account, minter_address).await {
         Ok(nonce_value) => nonce_value,
         Err(e) => {
             log!(
                 Priority::Error,
-                "Failed to read nonce account {nonce_account}, skipping {label} this round: {e}"
+                "Failed to read nonce account {nonce_account}, skipping {plan} this round: {e}"
             );
             return false;
         }
@@ -256,7 +247,7 @@ async fn create_transaction<R: CanisterRuntime>(
     if read_state(|state| state.nonce_pool().has_seen(&nonce_account, &nonce_value)) {
         log!(
             Priority::Info,
-            "Read a stale nonce value for account {nonce_account}, skipping {label} this round"
+            "Read a stale nonce value for account {nonce_account}, skipping {plan} this round"
         );
         return false;
     }

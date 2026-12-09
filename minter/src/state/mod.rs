@@ -988,6 +988,19 @@ pub enum WithdrawalPlan {
     Sol(Vec<WithdrawalRequest>),
 }
 
+impl std::fmt::Display for WithdrawalPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sol(requests) => {
+                write!(f, "withdrawal batch for burn indices ")?;
+                f.debug_list()
+                    .entries(requests.iter().map(|r| r.burn_block_index))
+                    .finish()
+            }
+        }
+    }
+}
+
 /// Groups pending withdrawal requests, oldest first, into batches that the
 /// minter balance can pay for, including one transaction fee per batch and
 /// holding back the rent exemption threshold so a withdrawal transaction can
