@@ -428,6 +428,7 @@ The minter adds these metrics to its `/metrics` endpoint. Counters marked "since
 | `dropped_spl_deposits{mint}` | gauge | Deposits whose sweep failed or expired |
 | `failed_spl_sweeps{mint, reason}` | counter, since upgrade | Sweeps rejected by simulation or failed on-chain |
 | `failed_credit_attempts{queue, reason}` | counter, since upgrade | Failed settlement attempts by queue (`sol`, `spl`, or `failed_spl`) and reason: transaction not found, RPC error, invalid response, unreadable outcome, or mismatch |
+| `failed_mint_attempts{queue, reason}` | counter, since upgrade | Failed mint attempts by queue (`sol`, `spl`, `spl_cksol_refund`, or `spl_reimbursement`) and reason: expired, rejected, ledger error, clock ahead of the ledger, call error, or unknown outcome |
 | `unfunded_queued_spl_deposits` | gauge | Queued deposits whose sweep waits for operating SOL |
 | `oldest_incomplete_spl_withdrawal_age_seconds` | gauge | Age of the oldest accepted withdrawal that is not settled; rises during a halt |
 | `free_nonce_accounts` | gauge | Nonce accounts that no withdrawal transaction uses; SOL and SPL withdrawals wait at 0 |

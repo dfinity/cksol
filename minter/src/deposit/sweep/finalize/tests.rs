@@ -147,9 +147,17 @@ async fn should_keep_deposits_finalized_until_the_outcome_can_be_read() {
         setup();
         let sweep_signature = finalize_devnet_sweep();
         let events_before = EventsAssert::from_recorded();
-        let counts_before = FailedCreditReason::ALL.map(|reason| {
+        let counts_before = [
+            (FailedCreditReason::NotFound, "not_found"),
+            (FailedCreditReason::RpcError, "rpc_error"),
+            (FailedCreditReason::InvalidResponse, "invalid_response"),
+            (FailedCreditReason::Unreadable, "unreadable"),
+            (FailedCreditReason::Mismatch, "mismatch"),
+        ]
+        .map(|(reason, label)| {
             (
                 reason,
+                label,
                 failed_credit_attempt_count(FinalizedQueue::Sol, reason),
             )
         });
@@ -184,12 +192,10 @@ async fn should_keep_deposits_finalized_until_the_outcome_can_be_read() {
         let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
         crate::metrics::encode_failed_credit_metrics(&mut encoder).unwrap();
         let metrics = String::from_utf8(encoder.into_inner()).unwrap();
-        for (reason, before) in counts_before {
+        for (reason, label, before) in counts_before {
             let count = before + u64::from(reason == expected_reason);
-            let expected = format!(
-                "failed_credit_attempts{{queue=\"sol\",reason=\"{}\"}} {count} 0",
-                reason.label()
-            );
+            let expected =
+                format!("failed_credit_attempts{{queue=\"sol\",reason=\"{label}\"}} {count} 0");
             assert!(
                 metrics.lines().any(|line| line == expected),
                 "{name}: missing {expected} in {metrics}"

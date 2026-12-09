@@ -44,7 +44,7 @@ pub(crate) struct TopUpBalanceRead {
 pub(crate) struct Metrics {
     pub post_upgrade_instructions_consumed: u64,
     pub failed_credit_attempts: BTreeMap<(FinalizedQueue, FailedCreditReason), u64>,
-    pub failed_mint_attempts: BTreeMap<FailedMintReason, u64>,
+    pub failed_mint_attempts: BTreeMap<(MintQueue, FailedMintReason), u64>,
     pub withdrawal_transaction_rebroadcasts: u64,
     pub undecided_withdrawal_transactions: BTreeMap<UndecidedWithdrawalReason, u64>,
     pub deposit_address_scans: BTreeMap<ScanOutcome, u64>,
@@ -240,6 +240,28 @@ pub(crate) fn failed_credit_attempt_count(
     })
 }
 
+/// The queues of pending mints whose failures are counted separately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MintQueue {
+    Sol,
+}
+
+impl MintQueue {
+    pub(crate) const ALL: [Self; 1] = [Self::Sol];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Sol => "sol",
+        }
+    }
+
+    pub(crate) fn record_failed_mint(self, reason: FailedMintReason) {
+        with_unstable_metrics_mut(|m| {
+            *m.failed_mint_attempts.entry((self, reason)).or_insert(0) += 1
+        });
+    }
+}
+
 /// Why an attempt to mint a pending deposit on the ckSOL ledger failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FailedMintReason {
@@ -273,12 +295,13 @@ impl FailedMintReason {
     }
 }
 
-pub(crate) fn record_failed_mint_attempt(reason: FailedMintReason) {
-    with_unstable_metrics_mut(|m| *m.failed_mint_attempts.entry(reason).or_insert(0) += 1);
-}
-
-pub(crate) fn failed_mint_attempt_count(reason: FailedMintReason) -> u64 {
-    with_unstable_metrics(|m| m.failed_mint_attempts.get(&reason).copied().unwrap_or(0))
+pub(crate) fn failed_mint_attempt_count(queue: MintQueue, reason: FailedMintReason) -> u64 {
+    with_unstable_metrics(|m| {
+        m.failed_mint_attempts
+            .get(&(queue, reason))
+            .copied()
+            .unwrap_or(0)
+    })
 }
 
 /// Why an in-flight withdrawal transaction was left undecided by a finalization round.

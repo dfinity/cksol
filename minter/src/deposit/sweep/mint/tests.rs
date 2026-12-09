@@ -3,7 +3,7 @@ use crate::{
     constants::{GET_BALANCE_CYCLES, LEDGER_DEDUPLICATION_WINDOW, MAX_PENDING_MINTS_PER_ROUND},
     deposit::sweep::{deposit_sol, timer::MAX_DEPOSITS_PER_SWEEP},
     state::{TaskType, event::EventType, mutate_state, read_state, reset_state},
-    storage::{FailedMintReason, failed_mint_attempt_count, reset_events},
+    storage::{FailedMintReason, MintQueue, failed_mint_attempt_count, reset_events},
     test_fixtures::{
         BLOCK_INDEX, DEPOSIT_SOL_REQUIRED_CYCLES, EventsAssert, MINIMUM_DEPOSIT_AMOUNT, account,
         flow::deposit::{DepositFlow, PendingMintFlow, SweepFlow},
@@ -60,6 +60,7 @@ async fn should_mint_pending_deposit_and_release_the_account() {
     let runtime = mint_runtime([Ok(BLOCK_INDEX.into())]);
 
     process_pending_mints(runtime.clone()).await;
+    assert_failed_mint_metrics(&Default::default());
 
     assert_eq!(
         deposit_status(pending.deposit_id),
@@ -91,6 +92,7 @@ async fn should_record_duplicate_reply_as_minted() {
     })]);
 
     process_pending_mints(runtime).await;
+    assert_failed_mint_metrics(&Default::default());
 
     assert_eq!(
         deposit_status(pending.deposit_id),
@@ -153,10 +155,11 @@ async fn should_retry_after_transient_failure_with_exactly_the_same_arguments() 
 
         *expected_attempts.entry(expected_reason).or_insert(0_u64) += 1;
         assert_eq!(
-            failed_mint_attempt_count(expected_reason),
+            failed_mint_attempt_count(MintQueue::Sol, expected_reason),
             expected_attempts[&expected_reason],
             "{name}"
         );
+        assert_failed_mint_metrics(&expected_attempts);
         assert_eq!(
             deposit_status(pending.deposit_id),
             DepositSolStatus::Finalized {
@@ -186,6 +189,7 @@ async fn should_retry_after_transient_failure_with_exactly_the_same_arguments() 
             "{name}"
         );
         assert_eq!(first_attempt, retry, "{name}");
+        assert_failed_mint_metrics(&expected_attempts);
     }
 }
 
@@ -285,11 +289,12 @@ async fn should_quarantine_pending_mint() {
         *expected_attempts.entry(expected_reason).or_insert(0_u64) += 1;
         for reason in FailedMintReason::ALL {
             assert_eq!(
-                failed_mint_attempt_count(reason),
+                failed_mint_attempt_count(MintQueue::Sol, reason),
                 expected_attempts.get(&reason).copied().unwrap_or(0),
                 "{name}: {reason:?}"
             );
         }
+        assert_failed_mint_metrics(&expected_attempts);
         assert_eq!(runtime.set_timer_call_count(), 0, "{name}");
     }
 }
@@ -390,7 +395,7 @@ async fn should_retry_old_mints_while_higher_ids_keep_arriving_during_a_ledger_o
     setup();
     let limit = MAX_PENDING_MINTS_PER_ROUND;
     let initial = credit_sweeps_of_deposits(limit + 1);
-    let failed_before = failed_mint_attempt_count(FailedMintReason::LedgerError);
+    let failed_before = failed_mint_attempt_count(MintQueue::Sol, FailedMintReason::LedgerError);
 
     // Start a rotation containing one more entry than a round can process.
     let first = mint_runtime((0..limit).map(|_| Err(TransferError::TemporarilyUnavailable)));
@@ -431,7 +436,7 @@ async fn should_retry_old_mints_while_higher_ids_keep_arriving_during_a_ledger_o
     assert_eq!(third.set_timer_call_count(), 0);
     assert_eq!(EventsAssert::from_recorded(), events_before);
     assert_eq!(
-        failed_mint_attempt_count(FailedMintReason::LedgerError) - failed_before,
+        failed_mint_attempt_count(MintQueue::Sol, FailedMintReason::LedgerError) - failed_before,
         (3 * limit) as u64
     );
     read_state(|state| {
@@ -561,4 +566,26 @@ fn transfer_args_sent_by(runtime: &TestCanisterRuntime) -> Vec<TransferArg> {
 
 fn deposit_status(deposit_id: DepositSolId) -> DepositSolStatus {
     read_state(|s| s.deposits().status(deposit_id))
+}
+
+fn assert_failed_mint_metrics(expected: &std::collections::BTreeMap<FailedMintReason, u64>) {
+    let mut encoder = ic_metrics_encoder::MetricsEncoder::new(Vec::new(), 0);
+    crate::metrics::encode_failed_mint_metrics(&mut encoder).unwrap();
+    let metrics = String::from_utf8(encoder.into_inner()).unwrap();
+    for (reason, label) in [
+        (FailedMintReason::Expired, "expired"),
+        (FailedMintReason::Rejected, "rejected"),
+        (FailedMintReason::LedgerError, "ledger_error"),
+        (FailedMintReason::CreatedInFuture, "created_in_future"),
+        (FailedMintReason::CallError, "call_error"),
+        (FailedMintReason::UnknownOutcome, "unknown_outcome"),
+    ] {
+        let count = expected.get(&reason).copied().unwrap_or(0);
+        let expected_line =
+            format!("failed_mint_attempts{{queue=\"sol\",reason=\"{label}\"}} {count} 0");
+        assert!(
+            metrics.lines().any(|line| line == expected_line),
+            "missing {expected_line} in {metrics}"
+        );
+    }
 }

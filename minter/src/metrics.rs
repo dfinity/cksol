@@ -1,7 +1,8 @@
 use crate::state::{DepositOrigin, QuarantineCause, State};
 use crate::storage::{
-    self, FailedCreditReason, FailedMintReason, FinalizedQueue, OperatingRefillErrorReason,
-    RearmOutcome, ScanOutcome, TopUpBalanceRead, UndecidedWithdrawalReason,
+    self, FailedCreditReason, FailedMintReason, FinalizedQueue, MintQueue,
+    OperatingRefillErrorReason, RearmOutcome, ScanOutcome, TopUpBalanceRead,
+    UndecidedWithdrawalReason,
 };
 use crate::utils::timed_sized_map::Timestamp;
 use ic_metrics_encoder::MetricsEncoder;
@@ -152,16 +153,7 @@ pub fn encode_metrics(w: &mut MetricsEncoder<Vec<u8>>, s: &State) -> std::io::Re
         "Sum in Lamports of the automatic deposit fees deducted from the mints of credited sweeps.",
     )?;
     encode_failed_credit_metrics(w)?;
-    let mut failed_mint_attempts = w.counter_vec(
-        "failed_mint_attempts",
-        "Number of failed attempts to mint a pending deposit on the ckSOL ledger, by reason.",
-    )?;
-    for reason in FailedMintReason::ALL {
-        failed_mint_attempts = failed_mint_attempts.value(
-            &[("reason", reason.label())],
-            storage::failed_mint_attempt_count(reason).metric_value(),
-        )?;
-    }
+    encode_failed_mint_metrics(w)?;
     let mut deposit_address_scans = w.counter_vec(
         "deposit_address_scans",
         "Number of balance scans of watched deposit addresses since the last upgrade, by outcome: a deposit queued, a balance below the minimum deposit amount, or a failed read.",
@@ -221,6 +213,22 @@ pub(crate) fn encode_failed_credit_metrics(w: &mut MetricsEncoder<Vec<u8>>) -> s
             failed_credit_attempts = failed_credit_attempts.value(
                 &[("queue", queue.label()), ("reason", reason.label())],
                 storage::failed_credit_attempt_count(queue, reason).metric_value(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn encode_failed_mint_metrics(w: &mut MetricsEncoder<Vec<u8>>) -> std::io::Result<()> {
+    let mut failed_mint_attempts = w.counter_vec(
+        "failed_mint_attempts",
+        "Number of failed mint attempts, by queue and reason.",
+    )?;
+    for queue in MintQueue::ALL {
+        for reason in FailedMintReason::ALL {
+            failed_mint_attempts = failed_mint_attempts.value(
+                &[("queue", queue.label()), ("reason", reason.label())],
+                storage::failed_mint_attempt_count(queue, reason).metric_value(),
             )?;
         }
     }

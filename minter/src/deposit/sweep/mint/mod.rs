@@ -1,8 +1,9 @@
 use crate::{
-    deposit::mint::{MintQueue, mint_pending, process_pending_mints_round},
+    deposit::mint::{mint_pending, process_pending_mints_round},
     guard::TimerGuard,
     runtime::CanisterRuntime,
     state::{PendingMint, State, TaskType, event::EventType, read_state},
+    storage::MintQueue,
 };
 use cksol_types::{DepositSolId, Memo, MintMemo};
 use icrc_ledger_types::icrc1::transfer::{NumTokens, TransferArg};

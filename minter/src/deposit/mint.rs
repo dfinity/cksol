@@ -6,7 +6,7 @@ use crate::{
     queue_cursor::QueueCursor,
     runtime::CanisterRuntime,
     state::{State, audit::process_event, event::EventType, mutate_state},
-    storage::{FailedMintReason, record_failed_mint_attempt},
+    storage::{FailedMintReason, MintQueue},
 };
 use canlog::log;
 use cksol_types_internal::log::Priority;
@@ -15,19 +15,7 @@ use icrc_ledger_types::icrc1::transfer::{TransferArg, TransferError};
 use scopeguard::ScopeGuard;
 use std::{collections::BTreeMap, time::Duration};
 
-/// The queues of pending mints that mint on a timer, each with its own rotation cursor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MintQueue {
-    Sol,
-}
-
 impl MintQueue {
-    fn record_failed_mint(self, reason: FailedMintReason) {
-        match self {
-            Self::Sol => record_failed_mint_attempt(reason),
-        }
-    }
-
     /// The unit of the minted amount, for logs.
     fn unit(self) -> &'static str {
         match self {
