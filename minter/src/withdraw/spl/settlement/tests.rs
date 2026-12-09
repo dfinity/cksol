@@ -43,7 +43,6 @@ fn message() -> Message {
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,
         ledger_id: terms().ledger_id,
-        index_id: None,
         symbol: "ckTest".to_string(),
         minimum_deposit_amount: 1,
         deposit_fee: 0,

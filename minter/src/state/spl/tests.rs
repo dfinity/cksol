@@ -367,7 +367,6 @@ fn should_register_and_update_the_token_withdrawal_fee() {
     let other = SplTokenRegistration {
         mint: "So11111111111111111111111111111111111111112".into(),
         ledger_id: Principal::from_slice(&[44, 1]),
-        index_id: None,
         withdrawal_fee_token: Some(25),
         ..registration()
     };
@@ -573,13 +572,13 @@ fn should_decode_registrations_and_updates_recorded_without_withdrawal_settings(
         #[n(3)]
         #[cbor(with = "icrc_cbor::principal")]
         ledger_id: Principal,
-        #[n(5)]
+        #[n(4)]
         symbol: String,
-        #[n(6)]
+        #[n(5)]
         minimum_deposit_amount: u64,
-        #[n(7)]
+        #[n(6)]
         deposit_fee: u64,
-        #[n(8)]
+        #[n(7)]
         deposits_paused: bool,
     }
     #[derive(minicbor::Encode)]
@@ -617,13 +616,7 @@ fn should_decode_registrations_and_updates_recorded_without_withdrawal_settings(
         spl_deposit_consolidation_fee: Some(1),
     });
     assert_eq!(registered.spl_withdrawal_fee, None);
-    assert_eq!(
-        registered.add_spl_tokens,
-        Some(vec![SplTokenRegistration {
-            index_id: None,
-            ..token.clone()
-        }])
-    );
+    assert_eq!(registered.add_spl_tokens, Some(vec![token.clone()]));
     let updated = decode(LegacyUpgradeArgs {
         add_spl_tokens: None,
         update_spl_tokens: Some(vec![LegacyUpdate {

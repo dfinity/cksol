@@ -198,7 +198,7 @@ pub struct SplTokenRegistration {
     pub deposits_paused: bool,
     /// Withdrawal fee in the token's smallest units, deducted from the withdrawn amount.
     /// Omitted means no fee.
-    #[cfg_attr(feature = "event", n(9))]
+    #[cfg_attr(feature = "event", n(8))]
     pub withdrawal_fee_token: Option<u64>,
 }
 

@@ -58,7 +58,6 @@ fn should_build_one_spl_withdrawal_with_idempotent_account_creation_and_one_sign
         token_program: spl_token_interface::id().to_bytes().into(),
         decimals: 6,
         ledger_id: Principal::from_slice(&[1]),
-        index_id: None,
         symbol: "ckTest".to_string(),
         minimum_deposit_amount: 1,
         deposit_fee: 0,
