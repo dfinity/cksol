@@ -6,6 +6,7 @@ use ic_stable_structures::{
     DefaultMemoryImpl, StableLog,
     memory_manager::{MemoryId, MemoryManager, VirtualMemory},
 };
+use solana_address::Address;
 use std::{cell::RefCell, collections::BTreeMap};
 
 const EVENT_LOG_INDEX_MEMORY_ID: MemoryId = MemoryId::new(0);
@@ -33,15 +34,25 @@ thread_local! {
     static UNSTABLE_METRICS: RefCell<Metrics> = const { RefCell::new(Metrics::new()) };
 }
 
+/// The last successful read of the ckSOL top-up balance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TopUpBalanceRead {
+    pub balance: u64,
+    pub read_at: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct Metrics {
     pub post_upgrade_instructions_consumed: u64,
-    pub failed_credit_attempts: BTreeMap<FailedCreditReason, u64>,
-    pub failed_mint_attempts: BTreeMap<FailedMintReason, u64>,
+    pub failed_credit_attempts: BTreeMap<(FinalizedQueue, FailedCreditReason), u64>,
+    pub failed_mint_attempts: BTreeMap<(MintQueue, FailedMintReason), u64>,
     pub withdrawal_transaction_rebroadcasts: u64,
     pub undecided_withdrawal_transactions: BTreeMap<UndecidedWithdrawalReason, u64>,
     pub deposit_address_scans: BTreeMap<ScanOutcome, u64>,
     pub automatic_deposit_rearms: BTreeMap<RearmOutcome, u64>,
+    pub operating_top_up_balance: Option<TopUpBalanceRead>,
+    pub operating_refill_errors: BTreeMap<OperatingRefillErrorReason, u64>,
+    pub failed_spl_sweeps: BTreeMap<(Address, FailedSplSweepReason), u64>,
 }
 
 impl Metrics {
@@ -54,8 +65,58 @@ impl Metrics {
             undecided_withdrawal_transactions: BTreeMap::new(),
             deposit_address_scans: BTreeMap::new(),
             automatic_deposit_rearms: BTreeMap::new(),
+            operating_top_up_balance: None,
+            operating_refill_errors: BTreeMap::new(),
+            failed_spl_sweeps: BTreeMap::new(),
         }
     }
+}
+
+/// Why an operating refill could not proceed or complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OperatingRefillErrorReason {
+    BalanceOverflow,
+    BalanceRead,
+    DeduplicationExpired,
+    TooOld,
+    Rejected,
+    CreatedInFuture,
+    LedgerError,
+    CallError,
+}
+
+impl OperatingRefillErrorReason {
+    pub const ALL: [Self; 8] = [
+        Self::BalanceOverflow,
+        Self::BalanceRead,
+        Self::DeduplicationExpired,
+        Self::TooOld,
+        Self::Rejected,
+        Self::CreatedInFuture,
+        Self::LedgerError,
+        Self::CallError,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::BalanceOverflow => "balance_overflow",
+            Self::BalanceRead => "balance_read",
+            Self::DeduplicationExpired => "deduplication_expired",
+            Self::TooOld => "too_old",
+            Self::Rejected => "rejected",
+            Self::CreatedInFuture => "created_in_future",
+            Self::LedgerError => "ledger_error",
+            Self::CallError => "call_error",
+        }
+    }
+}
+
+pub(crate) fn record_operating_refill_error(reason: OperatingRefillErrorReason) {
+    with_unstable_metrics_mut(|m| *m.operating_refill_errors.entry(reason).or_insert(0) += 1);
+}
+
+pub(crate) fn operating_refill_error_count(reason: OperatingRefillErrorReason) -> u64 {
+    with_unstable_metrics(|m| m.operating_refill_errors.get(&reason).copied().unwrap_or(0))
 }
 
 /// What the balance scan of one watched deposit address led to.
@@ -118,6 +179,32 @@ pub(crate) fn automatic_deposit_rearm_count(outcome: RearmOutcome) -> u64 {
     })
 }
 
+/// The queues of observed sweeps that settle on a timer, each with its own rotation cursor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FinalizedQueue {
+    Sol,
+    Spl,
+    FailedSpl,
+}
+
+impl FinalizedQueue {
+    pub(crate) const ALL: [Self; 3] = [Self::Sol, Self::Spl, Self::FailedSpl];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Sol => "sol",
+            Self::Spl => "spl",
+            Self::FailedSpl => "failed_spl",
+        }
+    }
+
+    pub(crate) fn record_failed_credit(self, reason: FailedCreditReason) {
+        with_unstable_metrics_mut(|m| {
+            *m.failed_credit_attempts.entry((self, reason)).or_insert(0) += 1
+        });
+    }
+}
+
 /// Why an attempt to credit the deposits of a finalized sweep failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FailedCreditReason {
@@ -148,12 +235,40 @@ impl FailedCreditReason {
     }
 }
 
-pub(crate) fn record_failed_credit_attempt(reason: FailedCreditReason) {
-    with_unstable_metrics_mut(|m| *m.failed_credit_attempts.entry(reason).or_insert(0) += 1);
+pub(crate) fn failed_credit_attempt_count(
+    queue: FinalizedQueue,
+    reason: FailedCreditReason,
+) -> u64 {
+    with_unstable_metrics(|m| {
+        m.failed_credit_attempts
+            .get(&(queue, reason))
+            .copied()
+            .unwrap_or(0)
+    })
 }
 
-pub(crate) fn failed_credit_attempt_count(reason: FailedCreditReason) -> u64 {
-    with_unstable_metrics(|m| m.failed_credit_attempts.get(&reason).copied().unwrap_or(0))
+/// The queues of pending mints whose failures are counted separately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MintQueue {
+    Sol,
+    Spl,
+}
+
+impl MintQueue {
+    pub(crate) const ALL: [Self; 2] = [Self::Sol, Self::Spl];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Sol => "sol",
+            Self::Spl => "spl",
+        }
+    }
+
+    pub(crate) fn record_failed_mint(self, reason: FailedMintReason) {
+        with_unstable_metrics_mut(|m| {
+            *m.failed_mint_attempts.entry((self, reason)).or_insert(0) += 1
+        });
+    }
 }
 
 /// Why an attempt to mint a pending deposit on the ckSOL ledger failed.
@@ -189,12 +304,46 @@ impl FailedMintReason {
     }
 }
 
-pub(crate) fn record_failed_mint_attempt(reason: FailedMintReason) {
-    with_unstable_metrics_mut(|m| *m.failed_mint_attempts.entry(reason).or_insert(0) += 1);
+pub(crate) fn failed_mint_attempt_count(queue: MintQueue, reason: FailedMintReason) -> u64 {
+    with_unstable_metrics(|m| {
+        m.failed_mint_attempts
+            .get(&(queue, reason))
+            .copied()
+            .unwrap_or(0)
+    })
 }
 
-pub(crate) fn failed_mint_attempt_count(reason: FailedMintReason) -> u64 {
-    with_unstable_metrics(|m| m.failed_mint_attempts.get(&reason).copied().unwrap_or(0))
+/// Why an SPL sweep failed: at its preflight simulation or on-chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FailedSplSweepReason {
+    FrozenAccount,
+    MissingAccount,
+    Other,
+}
+
+impl FailedSplSweepReason {
+    pub const ALL: [Self; 3] = [Self::FrozenAccount, Self::MissingAccount, Self::Other];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FrozenAccount => "frozen_account",
+            Self::MissingAccount => "missing_account",
+            Self::Other => "other",
+        }
+    }
+}
+
+pub(crate) fn record_failed_spl_sweep(mint: Address, reason: FailedSplSweepReason) {
+    with_unstable_metrics_mut(|m| *m.failed_spl_sweeps.entry((mint, reason)).or_insert(0) += 1);
+}
+
+pub(crate) fn failed_spl_sweep_count(mint: Address, reason: FailedSplSweepReason) -> u64 {
+    with_unstable_metrics(|m| {
+        m.failed_spl_sweeps
+            .get(&(mint, reason))
+            .copied()
+            .unwrap_or(0)
+    })
 }
 
 /// Why an in-flight withdrawal transaction was left undecided by a finalization round.
