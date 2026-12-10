@@ -360,12 +360,27 @@ fn should_replay_registration_and_updates_from_serialized_upgrade_events() {
 }
 
 #[test]
+fn should_reject_wrapped_sol_registration() {
+    let mut state = state();
+    let token = SplTokenRegistration {
+        mint: "So11111111111111111111111111111111111111112".into(),
+        decimals: 9,
+        ..registration()
+    };
+
+    assert_eq!(
+        state.upgrade(add(token)),
+        Err(invalid("The wrapped SOL mint is not supported"))
+    );
+}
+
+#[test]
 fn should_register_and_update_the_token_withdrawal_fee() {
     let mut state = state();
     let token = registration();
     assert_eq!(token.withdrawal_fee_token, None);
     let other = SplTokenRegistration {
-        mint: "So11111111111111111111111111111111111111112".into(),
+        mint: Address::new_from_array([3; 32]).to_string(),
         ledger_id: Principal::from_slice(&[44, 1]),
         withdrawal_fee_token: Some(25),
         ..registration()

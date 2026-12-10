@@ -247,6 +247,10 @@ pub(super) fn validate_tokens(
     let mut canister_ids = BTreeSet::from([cksol_ledger_id, sol_rpc_canister_id]);
     for token in tokens.values() {
         token.validate()?;
+        // Native token transfers also move lamports. SOL uses the ckSOL flow.
+        if token.mint == spl_token_interface::native_mint::ID {
+            return Err(invalid("The wrapped SOL mint is not supported"));
+        }
         if !canister_ids.insert(token.ledger_id) {
             return Err(invalid(format!(
                 "SPL ledger {} is already in use",

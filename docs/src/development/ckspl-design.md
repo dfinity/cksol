@@ -261,7 +261,7 @@ The initialization and upgrade code enforces these constraints. An upgrade that 
 
 1. **`spl_withdrawal_fee` ≥ 5,000 lamports**: the minter pays the transaction fee of an SPL withdrawal from this fee.
 2. **`minimum_deposit_amount` > 0**, and `minimum_deposit_amount + deposit_fee` must fit in `nat64`.
-3. **Token program**: only the classic SPL Token program is accepted.
+3. **Token program**: only the classic SPL Token program is accepted. The native wrapped SOL mint is excluded because its transfers also move lamports. Use the ckSOL flow for SOL.
 4. **Symbol**: 1 to 20 printable ASCII bytes, with no leading or trailing spaces. Interior spaces are allowed; control characters are rejected.
 5. **Ledger IDs**: not the anonymous or management principal, and not already in use by another token, the ckSOL ledger or the SOL RPC canister.
 6. **Refill settings**: when enabled, `low_water_mark > 0` and `target - low_water_mark >= 1_000_000` lamports. The same 1,000,000-lamport minimum applies to new refill burns. Smaller top-up balances wait for more donations.

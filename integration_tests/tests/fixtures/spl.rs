@@ -25,7 +25,7 @@ use spl_associated_token_account_interface::address::get_associated_token_addres
 use spl_token_interface::state::{Account as TokenAccount, AccountState};
 
 pub const MINT: Address = address!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
-pub const OTHER_MINT: Address = address!("So11111111111111111111111111111111111111112");
+pub const OTHER_MINT: Address = Address::new_from_array([3; 32]);
 pub const DECIMALS: u8 = 6;
 pub const MINIMUM_DEPOSIT_AMOUNT: u64 = 1_000_000;
 /// Fixed fee in the token's smallest units.
