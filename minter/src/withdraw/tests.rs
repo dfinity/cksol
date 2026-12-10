@@ -706,7 +706,6 @@ mod process_pending_withdrawals_tests {
                     token_program: spl_token_interface::id().to_string(),
                     decimals: 6,
                     ledger_id: Principal::from_slice(&[2, 1]),
-                    index_id: None,
                     symbol: "ckTest".to_string(),
                     minimum_deposit_amount: 1,
                     deposit_fee: 10,
