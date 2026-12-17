@@ -8,6 +8,7 @@ use crate::test_fixtures::{
     },
     flow::deposit::DepositFlow,
     init_balance, init_schnorr_master_key, init_state, init_state_with_args, ledger_canister_id,
+    runtime::TEST_CANISTER_ID,
     signature, sol_rpc_canister_id, valid_init_args, watch,
 };
 use crate::utils::timed_sized_map::Timestamp;
@@ -27,7 +28,7 @@ fn dashboard_with_pagination(pagination: DashboardPaginationParameters) -> Dashb
 }
 
 fn dashboard_at(now: Timestamp, pagination: DashboardPaginationParameters) -> DashboardTemplate {
-    read_state(|state| DashboardTemplate::from_state(state, now, pagination))
+    read_state(|state| DashboardTemplate::from_state(state, TEST_CANISTER_ID, now, pagination))
 }
 
 fn init_state_with_network(network: SolanaNetwork) {
@@ -75,6 +76,145 @@ fn should_display_metadata() {
             "#collected-automatic-deposit-fees > td",
             "0",
             "wrong collected automatic deposit fees",
+        );
+}
+
+#[test]
+fn should_display_operating_balance_and_top_up_account_without_a_pending_refill() {
+    init_state();
+    let mut subaccount = [0; 32];
+    subaccount[30..].copy_from_slice(&[0xbe, 0xef]);
+    let top_up_account = icrc_ledger_types::icrc1::account::Account {
+        owner: TEST_CANISTER_ID,
+        subaccount: Some(subaccount),
+    };
+    DashboardAssert::assert_that(dashboard())
+        .has_string_value("#operating-balance-amount > td", "0", "operating balance")
+        .has_string_value("#operating-refill-enabled > td", "true", "refill enabled")
+        .has_string_value("#operating-low-water-mark > td", "0.01", "low-water mark")
+        .has_string_value("#operating-target > td", "0.1", "refill target")
+        .has_string_value(
+            "#operating-top-up-account > td",
+            &top_up_account.to_string(),
+            "top-up account",
+        )
+        .has_string_value(
+            "#no-pending-operating-refill",
+            "No pending operating refill.",
+            "no pending refill",
+        )
+        .has_no_elements_matching("#pending-operating-refill");
+}
+
+#[test]
+fn should_display_credited_operating_funds_and_changed_refill_configuration() {
+    use crate::{
+        state::{audit::process_event, event::EventType},
+        test_fixtures::runtime::TestCanisterRuntime,
+    };
+    use cksol_types_internal::{OperatingRefillConfig, UpgradeArgs};
+
+    init_state();
+    let runtime = TestCanisterRuntime::new().with_increasing_time();
+    mutate_state(|state| {
+        for event in [
+            EventType::RequestedOperatingRefill {
+                refill_id: 0,
+                amount: 2_000_000,
+                created_at_time: REGISTERED_AT,
+            },
+            EventType::CompletedOperatingRefill {
+                refill_id: 0,
+                burn_block_index: 42,
+            },
+            EventType::Upgrade(UpgradeArgs {
+                operating_balance_refill: Some(OperatingRefillConfig {
+                    enabled: false,
+                    low_water_mark: 2_000_000,
+                    target: 5_000_000,
+                }),
+                ..Default::default()
+            }),
+        ] {
+            process_event(state, event, &runtime);
+        }
+    });
+    DashboardAssert::assert_that(dashboard())
+        .has_string_value(
+            "#operating-balance-amount > td",
+            "0.002",
+            "credited balance",
+        )
+        .has_string_value(
+            "#operating-refill-enabled > td",
+            "false",
+            "refills disabled",
+        )
+        .has_string_value(
+            "#operating-low-water-mark > td",
+            "0.002",
+            "changed low-water mark",
+        )
+        .has_string_value("#operating-target > td", "0.005", "changed target")
+        .has_no_elements_matching("#pending-operating-refill");
+}
+
+#[test]
+fn should_display_pending_and_quarantined_operating_refills() {
+    use crate::{
+        state::{audit::process_event, event::EventType},
+        test_fixtures::runtime::TestCanisterRuntime,
+    };
+
+    init_state();
+    let runtime = TestCanisterRuntime::new().with_increasing_time();
+    // Complete one refill so the displayed pending ID is non-zero.
+    mutate_state(|state| {
+        for event in [
+            EventType::RequestedOperatingRefill {
+                refill_id: 0,
+                amount: 1_000_000,
+                created_at_time: REGISTERED_AT,
+            },
+            EventType::CompletedOperatingRefill {
+                refill_id: 0,
+                burn_block_index: 42,
+            },
+            EventType::RequestedOperatingRefill {
+                refill_id: 1,
+                amount: 3_000_000,
+                created_at_time: REGISTERED_AT + 123,
+            },
+        ] {
+            process_event(state, event, &runtime);
+        }
+    });
+    let expected_time = "2023-11-14T22:13:20+00:00 (1700000000000000123 ns since epoch)";
+    DashboardAssert::assert_that(dashboard())
+        .has_table_row_value(
+            "#pending-operating-refill + table > tbody > tr",
+            &["1", "0.003", expected_time, "false"],
+            "pending refill",
+        )
+        .has_no_elements_matching("#no-pending-operating-refill");
+
+    mutate_state(|state| {
+        process_event(
+            state,
+            EventType::QuarantinedOperatingRefill { refill_id: 1 },
+            &runtime,
+        )
+    });
+    DashboardAssert::assert_that(dashboard())
+        .has_table_row_value(
+            "#pending-operating-refill + table > tbody > tr",
+            &["1", "0.003", expected_time, "true"],
+            "quarantined refill",
+        )
+        .has_string_value(
+            "#operating-balance-amount > td",
+            "0.001",
+            "pending burn does not credit funds",
         );
 }
 
