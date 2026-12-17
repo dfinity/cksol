@@ -104,6 +104,57 @@
                 </tbody>
             </table>
 
+            <h3 id="operating-balance">Operating Balance</h3>
+            <table>
+                <tbody>
+                    <tr id="operating-balance-amount">
+                        <th>Balance (SOL)</th>
+                        <td>{{ operating_balance }}</td>
+                    </tr>
+                    <tr id="operating-refill-enabled">
+                        <th>Automatic refills enabled</th>
+                        <td>{{ operating_refill_enabled }}</td>
+                    </tr>
+                    <tr id="operating-low-water-mark">
+                        <th>Low-water mark (SOL)</th>
+                        <td>{{ operating_low_water_mark }}</td>
+                    </tr>
+                    <tr id="operating-target">
+                        <th>Target (SOL)</th>
+                        <td>{{ operating_target }}</td>
+                    </tr>
+                    <tr id="operating-top-up-account">
+                        <th>ckSOL top-up account</th>
+                        <td><code>{{ operating_top_up_account }}</code></td>
+                    </tr>
+                </tbody>
+            </table>
+
+            {% match pending_operating_refill %}
+            {% when Some with (refill) %}
+            <h3 id="pending-operating-refill">Pending Operating Refill</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Refill ID</th>
+                        <th>Burn amount (ckSOL)</th>
+                        <th>Created at (UTC)</th>
+                        <th>Quarantined</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>{{ refill.refill_id }}</td>
+                        <td>{{ refill.amount }}</td>
+                        <td>{{ refill.created_at_time }}</td>
+                        <td>{{ refill.quarantined }}</td>
+                    </tr>
+                </tbody>
+            </table>
+            {% when None %}
+            <p id="no-pending-operating-refill">No pending operating refill.</p>
+            {% endmatch %}
+
             {% if !watched_deposit_addresses_table.is_empty() %}
             <h3 id="watched-deposit-addresses">Watched Deposit Addresses</h3>
             <table>
